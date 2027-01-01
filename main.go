@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -143,8 +144,9 @@ func run(args []string) (int, error) {
 	rand.Read(secret)
 	token := hex.EncodeToString(secret)
 
+	proxy := newProxy(account.credential, token, account.openAI+"/responses", "https://api.anthropic.com", switching)
 	server := &http.Server{
-		Handler:           newProxy(account.credential, token, account.openAI+"/responses", "https://api.anthropic.com", switching),
+		Handler:           proxy,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
@@ -173,6 +175,7 @@ func run(args []string) (int, error) {
 
 	err = command.Wait()
 	restoreDefault()
+	reopenOnClaude(filepath.Join(filepath.Dir(settingsFiles(home)[0]), "projects"), proxy.gptSessions())
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, err

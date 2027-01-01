@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -38,11 +39,12 @@ type proxy struct {
 	claude     *httputil.ReverseProxy
 	log        *log.Logger
 	askClaude  func(ctx context.Context, rules, question string) (string, error)
+	sessions   sync.Map    // the chats GPT answered in
 	unreviewed atomic.Bool // Claude Code last asked Claude without Anthropic's safety check
 }
 
 // newProxy logs request shapes, never content, to the file named in CLAUDE_GPT_LOG.
-func newProxy(credential func() (credential, error), token, openAI, anthropic string, switching bool) http.Handler {
+func newProxy(credential func() (credential, error), token, openAI, anthropic string, switching bool) *proxy {
 	output := io.Discard
 	if path := os.Getenv("CLAUDE_GPT_LOG"); path != "" {
 		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
@@ -96,6 +98,15 @@ func offerBackup(response *http.Response) error {
 	response.StatusCode, response.Status = http.StatusPaymentRequired, ""
 	response.Header = http.Header{"Content-Type": {"application/json"}, "X-Should-Retry": {"false"}, "Content-Length": {strconv.Itoa(len(body))}}
 	return nil
+}
+
+func (p *proxy) gptSessions() []string {
+	sessions := []string{}
+	p.sessions.Range(func(session, _ any) bool {
+		sessions = append(sessions, session.(string))
+		return true
+	})
+	return sessions
 }
 
 // ServeHTTP sends GPT requests to OpenAI and everything else to Anthropic as it came.
@@ -209,7 +220,9 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte
 		writeError(w, 401, "authentication_error", err.Error())
 		return
 	}
-	converted := convertRequest(request, r.Header.Get("X-Claude-Code-Session-Id"))
+	session := r.Header.Get("X-Claude-Code-Session-Id")
+	p.sessions.Store(session, true)
+	converted := convertRequest(request, session)
 	tools, _ := converted["tools"].([]object)
 	if credential.plan {
 		shapeForPlan(converted)

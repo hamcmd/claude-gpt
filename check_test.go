@@ -122,7 +122,7 @@ func TestClaudeIsOnlyCheckedWhenAnthropicWasNotAsked(t *testing.T) {
 	anthropic := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer anthropic.Close()
 	asked := 0
-	handler := newProxy(nil, "local-token", "", anthropic.URL, false).(*proxy)
+	handler := newProxy(nil, "local-token", "", anthropic.URL, false)
 	handler.askClaude = func(context.Context, string, string) (string, error) { asked++; return "ALLOW", nil }
 	local := httptest.NewServer(handler)
 	defer local.Close()
