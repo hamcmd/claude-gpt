@@ -31,6 +31,7 @@ Change these at the top of `main.go`, then run `./install.sh` again.
 - Sessions started here should be resumed here, with `claude-gpt --resume`.
 - Conversations are compacted before 272k tokens, because above that OpenAI starts charging double for input.
 - Anthropic does not support running Claude Code on other companies' models, so an update can break this.
+- In `/model`, Enter also saves the pick as the default for plain `claude` (as opus, sonnet or haiku). Press `s` to change only this session.
 - Auto mode works today because Claude Code runs its own safety check on the GPT model. Anthropic ends that on 16 February 2027. After that, auto mode here asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
 - To debug, set `CLAUDE_GPT_LOG=/some/file`. It logs models, sizes and token counts, never content.
 

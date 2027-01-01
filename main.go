@@ -137,12 +137,19 @@ func claudeEnv(current []string, baseURL, token string) []string {
 		}
 	}
 	for alias, model := range models {
-		env = append(env, "ANTHROPIC_DEFAULT_"+alias+"_MODEL="+model)
+		variable := "ANTHROPIC_DEFAULT_" + alias + "_MODEL"
+		label := alias[:1] + strings.ToLower(alias[1:])
+		env = append(env,
+			variable+"="+model,
+			variable+"_NAME="+model+" ("+label+")",
+			variable+"_DESCRIPTION=OpenAI model, runs in place of "+label,
+		)
 	}
 	return append(env,
 		"ANTHROPIC_BASE_URL="+baseURL,
 		"ANTHROPIC_AUTH_TOKEN="+token,
 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS="+contextTokens,
+		"CLAUDE_CODE_DISABLE_1M_CONTEXT=1",
 		"CLAUDE_CODE_ATTRIBUTION_HEADER=0",
 		"ENABLE_TOOL_SEARCH=true",
 	)

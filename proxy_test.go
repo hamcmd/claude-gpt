@@ -188,7 +188,7 @@ func TestToolsLoadedMidChatKeepTheCachedStart(t *testing.T) {
 func TestClaudeNeverSeesTheKeyOrOldSettings(t *testing.T) {
 	env := claudeEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=old", "ANTHROPIC_MODEL=old", "CLAUDE_CODE_USE_BEDROCK=1"}, "http://x", "token")
 	joined := strings.Join(env, "\n")
-	expect(t, joined, "PATH=/bin", "ANTHROPIC_BASE_URL=http://x", "ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.3-astra")
+	expect(t, joined, "PATH=/bin", "ANTHROPIC_BASE_URL=http://x", "ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.3-astra\n", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME=gpt-6.3-astra (Opus)")
 	if strings.Contains(joined, "old") || strings.Contains(joined, "BEDROCK") {
 		t.Error("old provider settings leaked through")
 	}
