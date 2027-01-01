@@ -69,24 +69,26 @@ var gptAgents = map[string]agent{
 	},
 }
 
-// safetyModel does auto mode's safety check where Anthropic's server does not, which
-// is every GPT chat. It matches Claude's own choice, Sonnet 5, in size. The smaller
-// Luna let a dangerous command through when tried on real checks.
-const safetyModel = "gpt-6.2-sol"
-
 // backupModels are tried in order when a model is out of usage. The first one covers
 // Claude and the second covers GPT.
 var backupModels = []string{gptModels[0].ID, "opus"}
 
 // claudeArgs sets the first model and adds the GPT rows and agents, unless the caller
 // passes the same option, because Claude Code would only keep one of the two.
-func claudeArgs(args []string, start string, switching bool) []string {
+func claudeArgs(args []string, baseURL, start string, switching bool) []string {
 	given := func(option string) bool {
 		return slices.ContainsFunc(args, func(arg string) bool { return arg == option || strings.HasPrefix(arg, option+"=") })
 	}
 	added := []string{}
 	if !given("--settings") {
-		settings := object{"model": start, "modelPicker": object{"options": gptModels}}
+		check := object{
+			"type": "http", "url": baseURL + checkPath, "timeout": 60,
+			"headers": object{tokenHeader: "$" + tokenVariable}, "allowedEnvVars": []string{tokenVariable},
+		}
+		settings := object{
+			"model": start, "modelPicker": object{"options": gptModels},
+			"hooks": object{"PreToolUse": []object{{"hooks": []object{check}}}},
+		}
 		if switching {
 			settings["fallbackModel"] = backupModels
 		}
@@ -148,9 +150,10 @@ func run(args []string) (int, error) {
 	}
 	go server.Serve(listener)
 
-	command := exec.Command(claude, claudeArgs(args, account.startModel(), switching)...)
+	baseURL := "http://" + listener.Addr().String()
+	command := exec.Command(claude, claudeArgs(args, baseURL, account.startModel(), switching)...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
-	command.Env = claudeEnv(os.Environ(), "http://"+listener.Addr().String(), token)
+	command.Env = claudeEnv(os.Environ(), baseURL, token)
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -234,10 +237,16 @@ func bypassProxy(env []string) []string {
 	return others
 }
 
+// withoutGateway drops what would send Claude Code somewhere other than Anthropic.
+func withoutGateway(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+		return strings.HasPrefix(entry, "ANTHROPIC_BASE_URL=") || strings.HasPrefix(entry, "ANTHROPIC_AUTH_TOKEN=") || strings.HasPrefix(entry, "CLAUDE_CODE_USE_")
+	})
+}
+
 // claudeEnv keeps the user's own Claude login, which Claude Code still uses because
 // only the address changes. Credentials meant for another gateway are dropped.
 func claudeEnv(current []string, baseURL, token string) []string {
-	dropped := []string{"ANTHROPIC_BASE_URL=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_USE_"}
 	headers := tokenHeader + ": " + token
 	env := []string{}
 	for _, setting := range []string{
@@ -250,22 +259,17 @@ func claudeEnv(current []string, baseURL, token string) []string {
 			env = append(env, setting)
 		}
 	}
-	for _, entry := range bypassProxy(current) {
+	for _, entry := range bypassProxy(withoutGateway(current)) {
 		if existing, ok := strings.CutPrefix(entry, "ANTHROPIC_CUSTOM_HEADERS="); ok {
 			headers = strings.TrimSpace(existing + "\n" + headers)
 			continue
 		}
-		keep := true
-		for _, prefix := range dropped {
-			keep = keep && !strings.HasPrefix(entry, prefix)
-		}
-		if keep {
-			env = append(env, entry)
-		}
+		env = append(env, entry)
 	}
 	return append(env,
 		"ANTHROPIC_BASE_URL="+baseURL,
 		"ANTHROPIC_CUSTOM_HEADERS="+headers,
+		tokenVariable+"="+token,
 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS="+contextTokens,
 		"ENABLE_TOOL_SEARCH=true",
 	)

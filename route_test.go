@@ -118,7 +118,7 @@ func TestSafetyModelCanBeChanged(t *testing.T) {
 }
 
 func TestPickerAndAgentsAreAddedUnlessGiven(t *testing.T) {
-	args := claudeArgs([]string{"-p", "hi"}, "opus", true)
+	args := claudeArgs([]string{"-p", "hi"}, "http://local", "opus", true)
 	var settings struct {
 		Picker struct {
 			Options []pickerRow `json:"options"`
@@ -128,11 +128,11 @@ func TestPickerAndAgentsAreAddedUnlessGiven(t *testing.T) {
 		t.Error("the GPT rows are missing", args)
 	}
 	expect(t, args[1], `"fallbackModel":["gpt-6.3-astra","opus"]`, `"model":"opus"`)
-	if strings.Contains(claudeArgs(nil, "opus", false)[1], "fallbackModel") {
+	if strings.Contains(claudeArgs(nil, "http://local", "opus", false)[1], "fallbackModel") {
 		t.Error("switching is on without being asked for")
 	}
 	expect(t, args[3], `"gpt-discovery"`, `"model":"gpt-6.3-astra"`)
-	if got := claudeArgs([]string{"--settings=mine.json", "--agents", "{}"}, "opus", true); !slices.Equal(got, []string{"--settings=mine.json", "--agents", "{}"}) {
+	if got := claudeArgs([]string{"--settings=mine.json", "--agents", "{}"}, "http://local", "opus", true); !slices.Equal(got, []string{"--settings=mine.json", "--agents", "{}"}) {
 		t.Error("the user's own options were overridden", got)
 	}
 }

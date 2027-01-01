@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +37,8 @@ type proxy struct {
 	client     *http.Client
 	claude     *httputil.ReverseProxy
 	log        *log.Logger
+	askClaude  func(ctx context.Context, rules, question string) (string, error)
+	unreviewed atomic.Bool // Claude Code last asked Claude without Anthropic's safety check
 }
 
 // newProxy logs request shapes, never content, to the file named in CLAUDE_GPT_LOG.
@@ -52,7 +56,7 @@ func newProxy(credential func() (credential, error), token, openAI, anthropic st
 	p := &proxy{
 		credential: credential, token: token, openAI: openAI,
 		client: &http.Client{Transport: transport, CheckRedirect: stopRedirect},
-		log:    log.New(output, "", log.LstdFlags),
+		log:    log.New(output, "", log.LstdFlags), askClaude: askClaudeCode,
 	}
 	target, err := url.Parse(anthropic)
 	if err != nil {
@@ -101,6 +105,10 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Header.Del(tokenHeader)
+	if r.URL.Path == checkPath {
+		p.check(w, r)
+		return
+	}
 	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/messages") {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -108,7 +116,9 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var head struct {
-			Model string `json:"model"`
+			Model  string          `json:"model"`
+			Review json.RawMessage `json:"safeguards"`
+			Tools  json.RawMessage `json:"tools"`
 		}
 		json.Unmarshal(body, &head)
 		if isGPT(head.Model) {
@@ -119,7 +129,10 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.messages(w, r, body)
 			return
 		}
-		p.log.Printf("model=%q to=anthropic path=%q bytes=%d", head.Model, r.URL.Path, len(body))
+		p.log.Printf("model=%q to=anthropic path=%q reviewed=%t bytes=%d", head.Model, r.URL.Path, head.Review != nil, len(body))
+		if head.Tools != nil && r.URL.Path == "/v1/messages" {
+			p.unreviewed.Store(head.Review == nil)
+		}
 		body = withoutGPTReasoning(body)
 		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	}
