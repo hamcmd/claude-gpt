@@ -56,7 +56,7 @@ type agent struct {
 // The Agent tool only accepts Claude names, so GPT needs agents of its own.
 var gptAgents = map[string]agent{
 	"gpt-discovery": {
-		Description: "Explores code, docs and the web on a GPT model and reports what it found. Cannot edit files. Use it for discovery before building.",
+		Description: "Explores code, docs and the web on a GPT model and reports what it found. Has no file editing tools. Use it for discovery before building.",
 		Prompt:      "Explore what you are asked about and report the facts the caller needs, with file paths and line numbers. Separate what you checked from what you infer. Do not change anything.",
 		Model:       gptModels[0].ID,
 		Disallowed:  []string{"Edit", "Write", "NotebookEdit", "Agent"},
@@ -69,16 +69,24 @@ var gptAgents = map[string]agent{
 	},
 }
 
-// claudeArgs starts on GPT and adds the GPT rows and agents, unless the caller
+// backupModels are tried in order when a model is out of usage. The first one covers
+// Claude and the second covers GPT.
+var backupModels = []string{gptModels[0].ID, "opus"}
+
+// claudeArgs sets the first model and adds the GPT rows and agents, unless the caller
 // passes the same option, because Claude Code would only keep one of the two.
-func claudeArgs(args []string) []string {
+func claudeArgs(args []string, start string, switching bool) []string {
 	given := func(option string) bool {
 		return slices.ContainsFunc(args, func(arg string) bool { return arg == option || strings.HasPrefix(arg, option+"=") })
 	}
 	added := []string{}
 	if !given("--settings") {
-		settings, _ := json.Marshal(object{"model": gptModels[0].ID, "modelPicker": object{"options": gptModels}})
-		added = append(added, "--settings", string(settings))
+		settings := object{"model": start, "modelPicker": object{"options": gptModels}}
+		if switching {
+			settings["fallbackModel"] = backupModels
+		}
+		encoded, _ := json.Marshal(settings)
+		added = append(added, "--settings", string(encoded))
 	}
 	if !given("--agents") {
 		agents, _ := json.Marshal(gptAgents)
@@ -112,6 +120,7 @@ func run(args []string) (int, error) {
 	if _, err := account.credential(); err != nil {
 		return 0, err
 	}
+	switching := account.switching()
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return 0, errors.New("claude is not installed or not on your PATH")
@@ -128,15 +137,19 @@ func run(args []string) (int, error) {
 	token := hex.EncodeToString(secret)
 
 	server := &http.Server{
-		Handler:           newProxy(account.credential, token, account.openAI+"/responses", "https://api.anthropic.com"),
+		Handler:           newProxy(account.credential, token, account.openAI+"/responses", "https://api.anthropic.com", switching),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	go server.Serve(listener)
 
-	command := exec.Command(claude, claudeArgs(args)...)
+	command := exec.Command(claude, claudeArgs(args, account.startModel(), switching)...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = claudeEnv(os.Environ(), "http://"+listener.Addr().String(), token)
+	if switching && os.Getenv("CLAUDE_CODE_AUTO_MODE_MODEL") == "" {
+		// A chat that moved to GPT must not depend on Claude for auto mode's safety check.
+		command.Env = append(command.Env, "CLAUDE_CODE_AUTO_MODE_MODEL="+backupModels[0])
+	}
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -176,6 +189,21 @@ func accountCommand(account *account, args []string) (bool, error) {
 		if err := account.use(args[1]); err != nil {
 			return true, err
 		}
+	case len(args) == 2 && args[0] == "default":
+		if err := account.setStartModel(args[1]); err != nil {
+			return true, err
+		}
+		fmt.Println("New sessions start on", args[1]+".")
+		return true, nil
+	case len(args) == 2 && args[0] == "switch" && (args[1] == "on" || args[1] == "off"):
+		if err := account.write("switch", []byte(args[1]+"\n")); err != nil {
+			return true, err
+		}
+		if args[1] == "off" {
+			fmt.Println("When a model runs out of usage, new sessions stop and tell you.")
+			return true, nil
+		}
+		fmt.Println("When Claude runs out of usage, new sessions continue on", backupModels[0]+", and when GPT runs out, on", backupModels[1]+".")
 	case !slices.Equal(args, []string{"use"}):
 		return false, nil
 	}

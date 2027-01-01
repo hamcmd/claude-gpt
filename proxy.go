@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,7 +38,7 @@ type proxy struct {
 }
 
 // newProxy logs request shapes, never content, to the file named in CLAUDE_GPT_LOG.
-func newProxy(credential func() (credential, error), token, openAI, anthropic string) http.Handler {
+func newProxy(credential func() (credential, error), token, openAI, anthropic string, switching bool) http.Handler {
 	output := io.Discard
 	if path := os.Getenv("CLAUDE_GPT_LOG"); path != "" {
 		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
@@ -66,7 +67,31 @@ func newProxy(credential func() (credential, error), token, openAI, anthropic st
 			writeError(w, 502, "api_error", "could not reach Anthropic: "+err.Error())
 		},
 	}
+	if switching {
+		p.claude.ModifyResponse = offerBackup
+	}
 	return p
+}
+
+// offerBackup rewords a used-up Claude plan, because Claude Code moves to a backup
+// model when a gateway is out of funds but not on a rate limit.
+func offerBackup(response *http.Response) error {
+	if response.StatusCode != http.StatusTooManyRequests || response.Header.Get("Anthropic-Ratelimit-Unified-Status") != "rejected" {
+		return nil
+	}
+	message := "Your Claude usage limit is reached."
+	if reset, err := strconv.ParseInt(response.Header.Get("Anthropic-Ratelimit-Unified-Reset"), 10, 64); err == nil {
+		message += " It resets " + time.Unix(reset, 0).Format("Mon 15:04") + "."
+	}
+	body, err := json.Marshal(usedUp(message))
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+	response.Body, response.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	response.StatusCode, response.Status = http.StatusPaymentRequired, ""
+	response.Header = http.Header{"Content-Type": {"application/json"}, "X-Should-Retry": {"false"}, "Content-Length": {strconv.Itoa(len(body))}}
+	return nil
 }
 
 // ServeHTTP sends GPT requests to OpenAI and everything else to Anthropic as it came.
@@ -215,7 +240,7 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte
 		if after := response.Header.Get("Retry-After"); after != "" {
 			w.Header().Set("Retry-After", after)
 		}
-		if wrapper.Error.Code == "insufficient_quota" || wrapper.Error.Code == planLimitCode || status == 401 || status == 403 {
+		if status == 401 || status == 402 || status == 403 {
 			w.Header().Set("X-Should-Retry", "false")
 		}
 		writeError(w, status, kind, message)
@@ -310,6 +335,16 @@ func writeJSON(w http.ResponseWriter, status int, body object) {
 	json.NewEncoder(w).Encode(body)
 }
 
+// usedUp leaves out Anthropic's error type on purpose. With it, Claude Code takes the
+// error for Anthropic's own and does not try the backup model.
+func usedUp(message string) object {
+	return object{"error": object{"message": message}}
+}
+
 func writeError(w http.ResponseWriter, status int, kind, message string) {
+	if status == http.StatusPaymentRequired {
+		writeJSON(w, status, usedUp(message))
+		return
+	}
 	writeJSON(w, status, errorBody(kind, message))
 }

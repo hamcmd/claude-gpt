@@ -27,7 +27,7 @@ func route(t *testing.T, path, body string, paying credential) (claude, gpt stri
 	anthropic, openAI := record(&claude, `{"from":"claude"}`), record(&gpt, "data: "+completed+"\n\n")
 	defer anthropic.Close()
 	defer openAI.Close()
-	local := httptest.NewServer(newProxy(func() (credential, error) { return paying, nil }, "local-token", openAI.URL, anthropic.URL))
+	local := httptest.NewServer(newProxy(func() (credential, error) { return paying, nil }, "local-token", openAI.URL, anthropic.URL, false))
 	defer local.Close()
 	request, _ := http.NewRequest("POST", local.URL+path, strings.NewReader(body))
 	request.Header.Set(tokenHeader, "local-token")
@@ -95,7 +95,7 @@ func TestPlanRequestsHaveTheShapeOpenAIAccepts(t *testing.T) {
 }
 
 func TestMissingLoginSaysWhatToDo(t *testing.T) {
-	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{}, errors.New("run claude-gpt login") }, "local-token", "http://127.0.0.1:1", "http://127.0.0.1:1"))
+	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{}, errors.New("run claude-gpt login") }, "local-token", "http://127.0.0.1:1", "http://127.0.0.1:1", false))
 	defer local.Close()
 	request, _ := http.NewRequest("POST", local.URL+"/v1/messages", strings.NewReader(`{"model":"gpt-6-luna","messages":[]}`))
 	request.Header.Set(tokenHeader, "local-token")
@@ -111,7 +111,7 @@ func TestMissingLoginSaysWhatToDo(t *testing.T) {
 }
 
 func TestPickerAndAgentsAreAddedUnlessGiven(t *testing.T) {
-	args := claudeArgs([]string{"-p", "hi"})
+	args := claudeArgs([]string{"-p", "hi"}, "opus", true)
 	var settings struct {
 		Picker struct {
 			Options []pickerRow `json:"options"`
@@ -120,8 +120,12 @@ func TestPickerAndAgentsAreAddedUnlessGiven(t *testing.T) {
 	if args[0] != "--settings" || json.Unmarshal([]byte(args[1]), &settings) != nil || len(settings.Picker.Options) != len(gptModels) {
 		t.Error("the GPT rows are missing", args)
 	}
+	expect(t, args[1], `"fallbackModel":["gpt-6.3-astra","opus"]`, `"model":"opus"`)
+	if strings.Contains(claudeArgs(nil, "opus", false)[1], "fallbackModel") {
+		t.Error("switching is on without being asked for")
+	}
 	expect(t, args[3], `"gpt-discovery"`, `"model":"gpt-6.3-astra"`)
-	if got := claudeArgs([]string{"--settings=mine.json", "--agents", "{}"}); !slices.Equal(got, []string{"--settings=mine.json", "--agents", "{}"}) {
+	if got := claudeArgs([]string{"--settings=mine.json", "--agents", "{}"}, "opus", true); !slices.Equal(got, []string{"--settings=mine.json", "--agents", "{}"}) {
 		t.Error("the user's own options were overridden", got)
 	}
 }
@@ -151,5 +155,38 @@ func TestPickingGPTDoesNotBreakPlainClaude(t *testing.T) {
 	guardDefault(link)()
 	if got, _ := os.ReadFile(link); savedModel(got) != "default" {
 		t.Error("a GPT default left by a crash was kept", string(got))
+	}
+}
+
+func TestUsedUpPlansOfferTheBackup(t *testing.T) {
+	status, body := 0, ""
+	ask := func(switching bool, limit string) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Anthropic-Ratelimit-Unified-Status", limit)
+			w.Header().Set("Anthropic-Ratelimit-Unified-Reset", "1799294400")
+			w.WriteHeader(429)
+			io.WriteString(w, "original")
+		}))
+		defer upstream.Close()
+		local := httptest.NewServer(newProxy(nil, "local-token", "", upstream.URL, switching))
+		defer local.Close()
+		request, _ := http.NewRequest("POST", local.URL+"/v1/messages", strings.NewReader(`{"model":"claude-opus-5-6"}`))
+		request.Header.Set(tokenHeader, "local-token")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		data, _ := io.ReadAll(response.Body)
+		status, body = response.StatusCode, string(data)
+	}
+	if ask(true, "rejected"); status != 402 || !strings.Contains(body, "It resets") || strings.Contains(body, `"type"`) {
+		t.Error("a used-up plan did not offer the backup", status, body)
+	}
+	if ask(true, "allowed"); status != 429 || body != "original" {
+		t.Error("a short slowdown was treated as a used-up plan", status, body)
+	}
+	if ask(false, "rejected"); status != 429 || body != "original" {
+		t.Error("the answer changed although switching is off", status, body)
 	}
 }

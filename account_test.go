@@ -245,3 +245,16 @@ func TestSwitchingBilling(t *testing.T) {
 		}
 	}
 }
+
+func TestStartModelAndSwitching(t *testing.T) {
+	account, _ := signInSetup(t)
+	if account.startModel() != "gpt-6.3-astra" || account.switching() {
+		t.Error("wrong starting point")
+	}
+	if account.setStartModel("gtp-6") == nil {
+		t.Error("a typo was accepted")
+	}
+	if err := account.setStartModel("fable"); err != nil || account.startModel() != "fable" {
+		t.Error("not saved", err)
+	}
+}

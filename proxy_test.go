@@ -43,7 +43,7 @@ func send(t *testing.T, token, body string, upstream http.HandlerFunc) (*http.Re
 	t.Helper()
 	openAI := httptest.NewServer(upstream)
 	defer openAI.Close()
-	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{bearer: "openai-key"}, nil }, "local-token", openAI.URL, "http://127.0.0.1:1"))
+	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{bearer: "openai-key"}, nil }, "local-token", openAI.URL, "http://127.0.0.1:1", false))
 	defer local.Close()
 	request, _ := http.NewRequest("POST", local.URL+"/v1/messages?beta=true", strings.NewReader(body))
 	request.Header.Set(tokenHeader, token)
@@ -132,8 +132,8 @@ func TestErrors(t *testing.T) {
 		w.WriteHeader(429)
 		io.WriteString(w, `{"error":{"code":"insufficient_quota","message":"no credit"}}`)
 	})
-	if response.Header.Get("X-Should-Retry") != "false" {
-		t.Error("an empty balance should not be retried")
+	if response.Header.Get("X-Should-Retry") != "false" || response.StatusCode != 402 {
+		t.Error("an empty balance should not be retried or look like a slowdown")
 	}
 
 	_, body = send(t, "local-token", message, func(w http.ResponseWriter, r *http.Request) {

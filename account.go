@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -95,6 +96,29 @@ func (a *account) status() string {
 	}
 	saved, _ := a.load()
 	return fmt.Sprintf("GPT models use your ChatGPT plan (%s). Manage usage: %s", cmp.Or(saved.Email, "signed out"), usagePage)
+}
+
+// startModel is the model new sessions open on.
+func (a *account) startModel() string {
+	data, _ := os.ReadFile(filepath.Join(a.folder, "model"))
+	return cmp.Or(strings.TrimSpace(string(data)), gptModels[0].ID)
+}
+
+func (a *account) setStartModel(name string) error {
+	known := []string{"opus", "sonnet", "haiku", "fable"}
+	for _, model := range gptModels {
+		known = append(known, model.ID)
+	}
+	if !slices.Contains(known, name) && !strings.HasPrefix(name, "claude-") {
+		return fmt.Errorf("unknown model %q. Choose one of: %s", name, strings.Join(known, ", "))
+	}
+	return a.write("model", []byte(name+"\n"))
+}
+
+// switching is off until asked for, because it can start spending on another account.
+func (a *account) switching() bool {
+	data, _ := os.ReadFile(filepath.Join(a.folder, "switch"))
+	return strings.TrimSpace(string(data)) == "on"
 }
 
 // write replaces the file in one step, readable only by its owner.

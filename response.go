@@ -235,7 +235,9 @@ func describeError(status int, failure openAIError) (int, string, string) {
 	}
 	switch {
 	case failure.Code == planLimitCode:
-		return status, "rate_limit_error", message + " Manage usage: " + usagePage + " or run claude-gpt use key"
+		return 402, "billing_error", "Your ChatGPT plan usage limit is reached. " + message + " Manage usage: " + usagePage + " or run claude-gpt use key"
+	case failure.Code == "insufficient_quota":
+		return 402, "billing_error", "Your OpenAI API credit or spend limit is used up. " + message
 	case failure.Code == "context_length_exceeded":
 		// Claude Code compacts the conversation when it sees this exact phrase.
 		return 400, "invalid_request_error", "prompt is too long: " + message
