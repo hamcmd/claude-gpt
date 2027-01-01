@@ -6,6 +6,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -20,32 +21,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
-
-type pickerRow struct {
-	ID          string `json:"model"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-}
-
-// gptModels are the rows added to /model. "[1m]" gives that choice a 1M window.
-var gptModels = []pickerRow{
-	{"gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI, 272k context"},
-	{"gpt-6.3-astra[1m]", "GPT-6.3 Astra 1M", "OpenAI, 1M context, an API key pays double above 272k tokens"},
-	{"gpt-6.2-sol", "GPT-6.2 Sol", "OpenAI, 272k context"},
-	{"gpt-6-luna", "GPT-6 Luna", "OpenAI, 272k context, fastest"},
-}
-
-func resolveModel(name string) string {
-	return strings.TrimSuffix(name, "[1m]")
-}
-
-func isGPT(model string) bool {
-	return strings.HasPrefix(model, "gpt")
-}
 
 type agent struct {
 	Description string   `json:"description"`
@@ -55,24 +35,28 @@ type agent struct {
 }
 
 // The Agent tool only accepts Claude names, so GPT needs agents of its own.
-var gptAgents = map[string]agent{
-	"gpt-discovery": {
-		Description: "Explores code, docs and the web on a GPT model and reports what it found. Has no file editing tools. Use it for discovery before building.",
-		Prompt:      "Explore what you are asked about and report the facts the caller needs, with file paths and line numbers. Separate what you checked from what you infer. Do not change anything.",
-		Model:       gptModels[0].ID,
-		Disallowed:  []string{"Edit", "Write", "NotebookEdit", "Agent"},
-	},
-	"gpt-worker": {
-		Description: "Carries out one self-contained task on a GPT model, including editing files and running commands.",
-		Prompt:      "Do the task you are given, check that it works, and report what you changed and what you could not verify.",
-		Model:       gptModels[0].ID,
-		Disallowed:  []string{"Agent"},
-	},
+func gptAgents() map[string]agent {
+	return map[string]agent{
+		"gpt-discovery": {
+			Description: "Explores code, docs and the web on a GPT model and reports what it found. Has no file editing tools. Use it for discovery before building.",
+			Prompt:      "Explore what you are asked about and report the facts the caller needs, with file paths and line numbers. Separate what you checked from what you infer. Do not change anything.",
+			Model:       gptModels[0].ID,
+			Disallowed:  []string{"Edit", "Write", "NotebookEdit", "Agent"},
+		},
+		"gpt-worker": {
+			Description: "Carries out one self-contained task on a GPT model, including editing files and running commands.",
+			Prompt:      "Do the task you are given, check that it works, and report what you changed and what you could not verify.",
+			Model:       gptModels[0].ID,
+			Disallowed:  []string{"Agent"},
+		},
+	}
 }
 
 // backupModels are tried in order when a model is out of usage. The first one covers
 // Claude and the second covers GPT.
-var backupModels = []string{gptModels[0].ID, "opus"}
+func backupModels() []string {
+	return []string{gptModels[0].ID, "opus"}
+}
 
 // claudeArgs sets the first model and adds the GPT rows and agents, unless the caller
 // passes the same option, because Claude Code would only keep one of the two.
@@ -91,21 +75,21 @@ func claudeArgs(args []string, baseURL, start string, switching bool) []string {
 			"hooks": object{"PreToolUse": []object{{"hooks": []object{check}}}},
 		}
 		if switching {
-			settings["fallbackModel"] = backupModels
+			settings["fallbackModel"] = backupModels()
 		}
 		encoded, _ := json.Marshal(settings)
 		added = append(added, "--settings", string(encoded))
 	}
 	if !given("--agents") {
-		agents, _ := json.Marshal(gptAgents)
+		agents, _ := json.Marshal(gptAgents())
 		added = append(added, "--agents", string(agents))
 	}
 	return append(added, args...)
 }
 
-// OpenAI doubles the input price of the whole request above this many tokens.
-// Claude Code applies this only to models it does not know, so not to Claude.
-const contextTokens = "272000"
+// longContext is where OpenAI starts to charge more for the whole request, so GPT chats
+// stay below it unless asked. Claude Code applies it only to models it does not know.
+const longContext = 272_000
 
 func main() {
 	code, err := run(os.Args[1:])
@@ -122,19 +106,25 @@ func run(args []string) (int, error) {
 		return 0, err
 	}
 	account := newAccount(home)
+	account.useSavedModels()
 	if handled, err := accountCommand(account, args); handled {
 		return 0, err
 	}
-	if _, err := account.credential(); err != nil {
+	paying, err := account.credential()
+	if err != nil {
 		return 0, err
 	}
-	switching := account.switching()
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		return 0, errors.New("claude is not installed or not on your PATH")
 	}
 	if err := checkSettings(settingsFiles(home)...); err != nil {
 		return 0, err
+	}
+	start, switching := account.startModel(), account.isOn("switch")
+	signedOut := claudeSignedOut(claude)
+	if signedOut {
+		start, switching = cmp.Or(gptOnly(start), gptModels[0].ID), false
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -145,17 +135,22 @@ func run(args []string) (int, error) {
 	token := hex.EncodeToString(secret)
 
 	proxy := newProxy(account.credential, token, account.openAI+"/responses", "https://api.anthropic.com", switching)
+	proxy.record, proxy.signedOut = account.record, signedOut
 	server := &http.Server{
 		Handler:           proxy,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 	go server.Serve(listener)
+	go account.refreshModels(paying)
 
 	baseURL := "http://" + listener.Addr().String()
-	command := exec.Command(claude, claudeArgs(args, baseURL, account.startModel(), switching)...)
+	command := exec.Command(claude, claudeArgs(args, baseURL, start, switching)...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = claudeEnv(os.Environ(), baseURL, token)
+	if signedOut {
+		command.Env = append(command.Env, gptOnlyEnv()...)
+	}
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -175,7 +170,9 @@ func run(args []string) (int, error) {
 
 	err = command.Wait()
 	restoreDefault()
-	reopenOnClaude(filepath.Join(filepath.Dir(settingsFiles(home)[0]), "projects"), proxy.gptSessions())
+	if !signedOut {
+		reopenOnClaude(filepath.Join(filepath.Dir(settingsFiles(home)[0]), "projects"), proxy.gptSessions())
+	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
 		return 0, err
@@ -210,7 +207,23 @@ func accountCommand(account *account, args []string) (bool, error) {
 			fmt.Println("When a model runs out of usage, new sessions stop and tell you.")
 			return true, nil
 		}
-		fmt.Println("When Claude runs out of usage, new sessions continue on", backupModels[0]+", and when GPT runs out, on", backupModels[1]+".")
+		fmt.Println("When Claude runs out of usage, new sessions continue on", backupModels()[0]+", and when GPT runs out, on", backupModels()[1]+".")
+	case len(args) == 2 && args[0] == "fast" && (args[1] == "on" || args[1] == "off"):
+		if err := account.write("fast", []byte(args[1]+"\n")); err != nil {
+			return true, err
+		}
+		if args[1] == "off" {
+			fmt.Println("GPT runs at normal speed, also in open chats.")
+			return true, nil
+		}
+		fmt.Println("GPT runs in OpenAI's fast mode, also in open chats. An API key pays double for it.")
+		if account.billing() == billPlan {
+			fmt.Println("OpenAI does not say if ChatGPT plans allow it. If yours does not, you get normal speed.")
+		}
+		return true, nil
+	case slices.Equal(args, []string{"usage"}):
+		account.showUsage(os.Stdout, time.Now())
+		return true, nil
 	case !slices.Equal(args, []string{"use"}):
 		return false, nil
 	}
@@ -273,7 +286,41 @@ func claudeEnv(current []string, baseURL, token string) []string {
 		"ANTHROPIC_BASE_URL="+baseURL,
 		"ANTHROPIC_CUSTOM_HEADERS="+headers,
 		tokenVariable+"="+token,
-		"CLAUDE_CODE_MAX_CONTEXT_TOKENS="+contextTokens,
+		"CLAUDE_CODE_MAX_CONTEXT_TOKENS="+strconv.Itoa(longContext),
 		"ENABLE_TOOL_SEARCH=true",
 	)
+}
+
+// claudeSignedOut is true only if Claude Code says so itself.
+func claudeSignedOut(claude string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, claude, "auth", "status")
+	command.Env = withoutGateway(os.Environ())
+	answer, _ := command.Output()
+	var status struct {
+		LoggedIn *bool `json:"loggedIn"`
+	}
+	return json.Unmarshal(answer, &status) == nil && status.LoggedIn != nil && !*status.LoggedIn
+}
+
+func gptOnly(model string) string {
+	if isGPT(model) {
+		return model
+	}
+	return ""
+}
+
+// gptOnlyEnv lets Claude Code run without a Claude login. It wants some credential, which
+// never leaves this Mac, and GPT stands in for the Claude names that agents and
+// background jobs ask for.
+func gptOnlyEnv() []string {
+	env := []string{"ANTHROPIC_AUTH_TOKEN=not-signed-in"}
+	for name, model := range map[string]pickerRow{
+		"FABLE": gptModels[0], "OPUS": gptModels[0], "SONNET": gptFamily("sol"), "HAIKU": gptFamily("luna"),
+	} {
+		setting := "ANTHROPIC_DEFAULT_" + name + "_MODEL"
+		env = append(env, setting+"="+model.ID, setting+"_NAME="+model.Label, setting+"_DESCRIPTION="+model.Description)
+	}
+	return env
 }

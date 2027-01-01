@@ -293,7 +293,7 @@ func (a *account) login(output io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(output, a.status())
-	a.warnMissing(output, saved.AccessToken)
+	a.showPlanModels(output, saved.AccessToken)
 	return nil
 }
 
@@ -379,39 +379,6 @@ func decodePart(part string, into any) error {
 		return err
 	}
 	return json.Unmarshal(data, into)
-}
-
-// warnMissing names models this ChatGPT plan does not offer.
-func (a *account) warnMissing(output io.Writer, token string) {
-	request, err := http.NewRequest("GET", a.openAI+"/models", nil)
-	if err != nil {
-		return
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := signInHTTP.Do(request)
-	if err != nil {
-		return
-	}
-	defer response.Body.Close()
-	var list struct {
-		Models []struct {
-			Slug string `json:"slug"`
-		} `json:"models"`
-	}
-	if json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&list) != nil || len(list.Models) == 0 {
-		fmt.Fprintln(output, "Could not check which models your plan includes.")
-		return
-	}
-	offered := map[string]bool{}
-	for _, model := range list.Models {
-		offered[model.Slug] = true
-	}
-	for _, model := range gptModels {
-		if name := resolveModel(model.ID); !offered[name] {
-			fmt.Fprintln(output, "Your plan does not list", name+".")
-			offered[name] = true
-		}
-	}
 }
 
 // logout ends the session at OpenAI and forgets it here. The machine ID stays.

@@ -8,13 +8,17 @@ This is a personal project, not made or approved by Anthropic or OpenAI. It used
 
 ## Set up a Mac
 
-You need Claude Code installed and signed in first.
+Install [Claude Code](https://code.claude.com/docs/en/setup) first. Then run:
 
 ```sh
-git clone https://github.com/hamcmd/claudex && ./claudex/install.sh
+curl -fsSL https://raw.githubusercontent.com/hamcmd/claudex/main/install.sh | bash
 ```
 
-The script installs Go with Homebrew if it is missing, then asks how to pay for GPT models: your ChatGPT plan or an OpenAI API key. If Codex has a key saved, it uses that one. To update, run `git pull && ./install.sh` in that folder.
+It asks how to pay for GPT models: your ChatGPT plan or an OpenAI API key. If Codex has a key saved, it uses that one. Run the same line again to update.
+
+To build it yourself, install Go, clone this repo and run `./install.sh` in it.
+
+You do not need a Claude login. Without one, only GPT models work, and agents that ask for Opus, Sonnet or Haiku get Astra, Sol or Luna. Run `claude auth login` and start `claudex` again to add Claude.
 
 ## Use it
 
@@ -29,11 +33,13 @@ claudex --resume                  # pick an old chat, from claude or claudex
 | `/model` in a chat | Switches model, Claude or GPT, and keeps the chat |
 | `claudex default opus` | Sets the model new chats start on. GPT-6.3 Astra until you change it |
 | `claudex switch on` or `switch off` | Carries on with the other company when one runs out |
+| `claudex usage` | Shows the GPT tokens used today and in the last 7 and 30 days, with an estimated cost |
+| `claudex fast on` or `fast off` | Runs GPT in OpenAI's fast mode. Off until you turn it on |
 | `claudex login` or `logout` | Signs in or out of ChatGPT |
 | `claudex use plan` or `use key` | Chooses how GPT is paid for, also in open chats |
 | `claudex use` | Shows how GPT is paid for |
 
-`default` and `switch` apply to new sessions. Inside a chat, put `!` in front to run any of these, such as `! claudex switch on`.
+`default` and `switch` apply to new sessions. `fast` and `use` also reach open ones. Inside a chat, put `!` in front to run any of these, such as `! claudex switch on`.
 
 ## ChatGPT plan or API key
 
@@ -41,16 +47,24 @@ claudex --resume                  # pick an old chat, from claude or claudex
 
 ## Models
 
-`/model` lists the usual Claude models plus:
+`/model` lists the usual Claude models plus the newest GPT of each kind:
 
-| Row | Context |
-| --- | --- |
-| GPT-6.3 Astra | 272k |
-| GPT-6.3 Astra 1M | 1M, an API key pays double for input above 272k tokens |
-| GPT-6.2 Sol | 272k |
-| GPT-6 Luna | 272k, fastest |
+| Kind | Now | Good for |
+| --- | --- | --- |
+| Astra | GPT-6.3 | The hardest work |
+| Sol | GPT-6.2 | Everyday work |
+| Terra | GPT-6.1 | Cheaper work |
+| Luna | GPT-6 | Quick and small jobs |
 
-Change these at the top of `main.go`, then run `./install.sh` again.
+`claudex` reads OpenAI's model list each time it starts, and shows what is new the next time. If you never set a default, new chats and the GPT agents also move to the newest Astra.
+
+All of them use 272k tokens of context, because OpenAI charges more above that. Astra also has a 1M row for when you need it.
+
+## Fast mode
+
+`claudex fast on` makes GPT answer faster. With an API key it costs double. OpenAI does not say whether ChatGPT plans allow it. If yours does not, you get normal speed. Claude Code's own `/fast` is only for Claude.
+
+An OpenAI project can have fast mode as its default, which also costs double. With an API key, `claudex` always asks for normal speed unless you turn fast mode on.
 
 ## When you run out of usage
 
@@ -60,7 +74,7 @@ claudex switch on
 
 With this on, new sessions carry on by themselves: on GPT-6.3 Astra when your Claude plan is used up, and on Opus when your GPT plan or key is. This covers the main chat and agents. Each message tries your own model first, so you move back once it resets. It is off by default, because with an API key it starts costing money. Turn it off with `claudex switch off`.
 
-Claude limits and `/usage` show the same as in plain `claude`. GPT has no such display, so you only get a message when it runs out. See [ChatGPT usage](https://chatgpt.com/settings/usage) or your OpenAI billing page.
+Claude limits and `/usage` show the same as in plain `claude`. For GPT, `claudex usage` shows what you used through `claudex` on this Mac. The cost is an estimate from OpenAI's list prices. OpenAI does not tell apps how much of a ChatGPT plan is left, so see [ChatGPT usage](https://chatgpt.com/settings/usage) for that.
 
 ## Move a chat between claude and claudex
 
@@ -105,7 +119,7 @@ For your own agents, put a GPT name in the `model` field, such as `model: gpt-6.
 
 - In a chat that used both, each company sees the whole chat, including what the other one wrote.
 - Claude usage counts against your Claude plan as usual. Small background jobs, such as chat titles, run on Claude Haiku even in a GPT chat.
-- The cost Claude Code shows is not right for GPT models.
+- The cost Claude Code shows is not right for GPT models. Use `claudex usage`.
 - The first answer after a switch rereads the whole chat, because the two companies do not share a cache.
 - In `/model`, Enter saves the pick as the default for plain `claude` too. Since that cannot run GPT, `claudex` puts your old default back within a second.
 - If you pass your own `--settings`, the GPT rows are not added, but `--model gpt-6.3-astra` still works. The same goes for `--agents` and the GPT agents.
@@ -121,3 +135,5 @@ For your own agents, put a GPT name in the `model` field, such as `model: gpt-6.
 go test ./...
 go test -run xxx -fuzz FuzzResponse -fuzztime 30s .
 ```
+
+`./release.sh v1.2.3` tests, builds and publishes the programs that the install line downloads.

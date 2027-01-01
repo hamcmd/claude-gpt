@@ -47,6 +47,7 @@ type openAIEvent struct {
 		ID         string       `json:"id"`
 		Error      *openAIError `json:"error"`
 		Usage      openAIUsage  `json:"usage"`
+		Tier       string       `json:"service_tier"`
 		Incomplete *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
@@ -72,6 +73,7 @@ type translator struct {
 	thoughts int
 	done     bool
 	usage    openAIUsage
+	fast     bool
 }
 
 func (t *translator) start(kind string, content object) {
@@ -137,6 +139,7 @@ func (t *translator) handle(event openAIEvent) {
 		t.stop()
 		t.done = true
 		t.usage = event.Response.Usage
+		t.fast = event.Response.Tier == "fast" || event.Response.Tier == "priority"
 		reason := "end_turn"
 		if t.usedTool {
 			reason = "tool_use"

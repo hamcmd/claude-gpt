@@ -1,7 +1,12 @@
 #!/bin/bash
-# Sets up claudex on a Mac. Safe to run again to update.
+# Sets up claudex on a Mac. Safe to run again to update. It builds the code next to it
+# if Go is installed, and otherwise downloads the ready-made program.
 set -euo pipefail
-cd "$(dirname "$0")"
+
+# Everything is in one function, so a download that stops halfway runs nothing.
+main() {
+releases="${CLAUDEX_RELEASES:-https://github.com/hamcmd/claudex/releases/latest/download}"
+source_folder="$(cd "$(dirname "${BASH_SOURCE[0]:-/nowhere/x}")" 2> /dev/null && pwd || true)"
 
 target="$HOME/.local/bin"
 folder="$HOME/.config/claudex"
@@ -14,22 +19,30 @@ if ! command -v claude > /dev/null; then
   exit 1
 fi
 
-if ! command -v go > /dev/null; then
-  if ! command -v brew > /dev/null; then
-    echo "Go is missing. Install it from https://go.dev/dl/ and run this again." >&2
-    exit 1
-  fi
-  brew install go
-fi
-
 # This used to be called claude-gpt. Keep its settings and drop the old command.
 if [[ -d "$HOME/.config/claude-gpt" && ! -e "$folder" ]]; then
   mv "$HOME/.config/claude-gpt" "$folder"
 fi
 
 mkdir -p "$target"
-go build -trimpath -ldflags='-s -w' -o "$target/claudex" .
-echo "Installed $target/claudex"
+if [[ -n "$source_folder" && -f "$source_folder/go.mod" && -f "$source_folder/proxy.go" ]] && command -v go > /dev/null; then
+  (cd "$source_folder" && go build -trimpath -ldflags='-s -w' -o "$target/claudex" .)
+  echo "Built and installed $target/claudex"
+else
+  processor=amd64
+  [[ "$(uname -m)" == arm64 ]] && processor=arm64
+  download="$(mktemp -d)"
+  trap 'rm -rf "$download"' EXIT
+  curl -fsSL -o "$download/claudex-$processor" "$releases/claudex-$processor"
+  curl -fsSL -o "$download/checksums.txt" "$releases/checksums.txt"
+  if ! (cd "$download" && grep " claudex-$processor\$" checksums.txt | shasum -a 256 -c - > /dev/null 2>&1); then
+    echo "The download is damaged. Please try again." >&2
+    exit 1
+  fi
+  chmod 755 "$download/claudex-$processor"
+  mv -f "$download/claudex-$processor" "$target/claudex"
+  echo "Downloaded and installed $target/claudex"
+fi
 rm -f "$target/claude-gpt"
 
 codex() {
@@ -61,7 +74,8 @@ use_key() {
 
 if [[ -s "$folder/billing" ]]; then
   "$target/claudex" use
-elif [[ -t 0 ]]; then
+elif [[ -t 0 ]] || { [[ -t 1 ]] && : < /dev/tty; } 2> /dev/null; then
+  [[ -t 0 ]] || exec < /dev/tty
   suggested=2
   [[ "$(codex auth_mode)" == chatgpt ]] && suggested=1
   echo "How do you want to pay for GPT models? You can switch later with: claudex use plan|key"
@@ -84,3 +98,7 @@ if ! PATH="$original_path" zsh -ic 'print -r -- $PATH' 2> /dev/null | tr ':' '\n
 fi
 
 echo "Done. Run: claudex"
+}
+
+# It exits on the same line, because the question may have switched the input to the keyboard.
+main; exit

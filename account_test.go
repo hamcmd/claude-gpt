@@ -114,7 +114,7 @@ func TestSignInUsesThePlanAndKeepsItPrivate(t *testing.T) {
 	if err := account.login(output); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, output.String(), "ChatGPT plan (a@example.com)", "does not list gpt-6-luna.")
+	expect(t, output.String(), "ChatGPT plan (a@example.com)", "Your plan includes: gpt-6.3-astra, gpt-6.2-sol.")
 	got, err := account.credential()
 	if err != nil || got.bearer != "access-0" || !got.plan {
 		t.Error(got, err)
@@ -248,7 +248,7 @@ func TestSwitchingBilling(t *testing.T) {
 
 func TestStartModelAndSwitching(t *testing.T) {
 	account, _ := signInSetup(t)
-	if account.startModel() != "gpt-6.3-astra" || account.switching() {
+	if account.startModel() != "gpt-6.3-astra" || account.isOn("switch") {
 		t.Error("wrong starting point")
 	}
 	if account.setStartModel("gtp-6") == nil {

@@ -20,6 +20,7 @@ const (
 type credential struct {
 	bearer string
 	plan   bool
+	fast   bool
 }
 
 // account knows how GPT usage is paid for: a ChatGPT plan or an API key.
@@ -46,10 +47,10 @@ func newAccount(home string) *account {
 func (a *account) credential() (credential, error) {
 	if a.billing() == billPlan {
 		token, err := a.planToken()
-		return credential{bearer: token, plan: true}, err
+		return credential{bearer: token, plan: true, fast: a.isOn("fast")}, err
 	}
 	key, err := a.key()
-	return credential{bearer: key}, err
+	return credential{bearer: key, fast: a.isOn("fast")}, err
 }
 
 func (a *account) billing() string {
@@ -115,9 +116,9 @@ func (a *account) setStartModel(name string) error {
 	return a.write("model", []byte(name+"\n"))
 }
 
-// switching is off until asked for, because it can start spending on another account.
-func (a *account) switching() bool {
-	data, _ := os.ReadFile(filepath.Join(a.folder, "switch"))
+// isOn reads "switch" and "fast". Both are off until asked for, because they can cost more.
+func (a *account) isOn(name string) bool {
+	data, _ := os.ReadFile(filepath.Join(a.folder, name))
 	return strings.TrimSpace(string(data)) == "on"
 }
 

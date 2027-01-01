@@ -39,6 +39,8 @@ type proxy struct {
 	claude     *httputil.ReverseProxy
 	log        *log.Logger
 	askClaude  func(ctx context.Context, rules, question string) (string, error)
+	record     func(usageEntry)
+	signedOut  bool        // nobody is signed in to Claude
 	sessions   sync.Map    // the chats GPT answered in
 	unreviewed atomic.Bool // Claude Code last asked Claude without Anthropic's safety check
 }
@@ -58,7 +60,7 @@ func newProxy(credential func() (credential, error), token, openAI, anthropic st
 	p := &proxy{
 		credential: credential, token: token, openAI: openAI,
 		client: &http.Client{Transport: transport, CheckRedirect: stopRedirect},
-		log:    log.New(output, "", log.LstdFlags), askClaude: askClaudeCode,
+		log:    log.New(output, "", log.LstdFlags), askClaude: askClaudeCode, record: func(usageEntry) {},
 	}
 	target, err := url.Parse(anthropic)
 	if err != nil {
@@ -147,6 +149,11 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = withoutGPTReasoning(body)
 		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	}
+	if p.signedOut {
+		w.Header().Set("X-Should-Retry", "false")
+		writeError(w, 401, "authentication_error", "You are not signed in to Claude. Pick a GPT model in /model, or run claude auth login and start claudex again")
+		return
+	}
 	p.claude.ServeHTTP(w, r)
 }
 
@@ -227,19 +234,24 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte
 	if credential.plan {
 		shapeForPlan(converted)
 	}
-	body, err := json.Marshal(converted)
-	if err != nil {
-		writeError(w, 400, "invalid_request_error", err.Error())
-		return
+	// An OpenAI project can have fast mode as its own default, so a key has to ask for
+	// normal speed. Plans have no such setting and may refuse the question.
+	normal := func() {
+		delete(converted, "service_tier")
+		if !credential.plan {
+			converted["service_tier"] = "default"
+		}
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), "POST", p.openAI, bytes.NewReader(body))
-	if err != nil {
-		writeError(w, 500, "api_error", err.Error())
-		return
+	normal()
+	if credential.fast {
+		converted["service_tier"] = "fast"
 	}
-	upstream.Header.Set("Authorization", "Bearer "+credential.bearer)
-	upstream.Header.Set("Content-Type", "application/json")
-	response, err := p.client.Do(upstream)
+	response, size, err := p.send(r.Context(), credential.bearer, converted)
+	if err == nil && credential.fast && refusesFast(response) {
+		response.Body.Close()
+		normal()
+		response, size, err = p.send(r.Context(), credential.bearer, converted)
+	}
 	if err != nil {
 		writeError(w, 502, "api_error", "could not reach OpenAI: "+err.Error())
 		return
@@ -249,7 +261,7 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte
 	w.Header().Set("Request-Id", response.Header.Get("X-Request-Id"))
 	reasoning := converted["reasoning"].(object)
 	shape := fmt.Sprintf("model=%q plan=%t effort=%q tools=%d/%d messages=%d bytes=%d",
-		request.Model, credential.plan, reasoning["effort"], len(tools), len(request.Tools), len(request.Messages), len(body))
+		request.Model, credential.plan, reasoning["effort"], len(tools), len(request.Tools), len(request.Messages), size)
 	if response.StatusCode != http.StatusOK {
 		var wrapper struct {
 			Error  openAIError `json:"error"`
@@ -295,7 +307,40 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte
 			writeJSON(w, 200, whole.message)
 		}
 	}
-	p.log.Printf("%s input=%d cached=%d output=%d", shape, result.usage.InputTokens, result.usage.Details.Cached, result.usage.OutputTokens)
+	usage := result.usage
+	p.log.Printf("%s fast=%t input=%d cached=%d output=%d", shape, result.fast, usage.InputTokens, usage.Details.Cached, usage.OutputTokens)
+	if usage.InputTokens > 0 {
+		p.record(usageEntry{
+			Model: request.Model, Plan: credential.plan, Fast: result.fast,
+			Input: usage.InputTokens, Cached: usage.Details.Cached, Written: usage.Details.CacheWrite, Output: usage.OutputTokens,
+		})
+	}
+}
+
+func (p *proxy) send(ctx context.Context, bearer string, converted object) (response *http.Response, size int, err error) {
+	body, err := json.Marshal(converted)
+	if err != nil {
+		return nil, 0, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", p.openAI, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	request.Header.Set("Authorization", "Bearer "+bearer)
+	request.Header.Set("Content-Type", "application/json")
+	response, err = p.client.Do(request)
+	return response, len(body), err
+}
+
+// refusesFast tells whether fast mode is why OpenAI said no. The answer stays readable.
+func refusesFast(response *http.Response) bool {
+	if response.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(data))
+	return bytes.Contains(data, []byte("service_tier")) || bytes.Contains(data, []byte("subscription_sharing_unsupported_capability"))
 }
 
 // essentialEvents must be readable. Others can change shape without harm.
