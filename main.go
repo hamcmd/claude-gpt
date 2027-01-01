@@ -20,9 +20,9 @@ import (
 )
 
 // The opus/sonnet/haiku names stay in use so /model never saves a GPT name into
-// the settings that plain claude shares.
+// the settings that plain claude shares. "[1m]" gives that choice a 1M window.
 var models = map[string]string{
-	"FABLE":  "gpt-6.3-astra",
+	"FABLE":  "gpt-6.3-astra[1m]",
 	"OPUS":   "gpt-6.3-astra",
 	"SONNET": "gpt-6.2-sol",
 	"HAIKU":  "gpt-6-luna",
@@ -30,15 +30,16 @@ var models = map[string]string{
 
 // resolveModel covers agents and settings that name a full Claude model.
 func resolveModel(name string) string {
-	if !strings.HasPrefix(name, "claude-") {
-		return name
-	}
-	for alias, model := range models {
-		if strings.Contains(name, strings.ToLower(alias)) {
-			return model
+	if strings.HasPrefix(name, "claude-") {
+		resolved := models["OPUS"]
+		for alias, model := range models {
+			if strings.Contains(name, strings.ToLower(alias)) {
+				resolved = model
+			}
 		}
+		name = resolved
 	}
-	return models["OPUS"]
+	return strings.TrimSuffix(name, "[1m]")
 }
 
 // OpenAI doubles the input price of the whole request above this many tokens.
@@ -139,17 +140,23 @@ func claudeEnv(current []string, baseURL, token string) []string {
 	for alias, model := range models {
 		variable := "ANTHROPIC_DEFAULT_" + alias + "_MODEL"
 		label := alias[:1] + strings.ToLower(alias[1:])
+		name, large := strings.CutSuffix(model, "[1m]")
+		description := "272k context, runs in place of " + label
+		if large {
+			name += " 1M"
+			description = "1M context, costs double above 272k tokens, runs in place of " + label
+		}
 		env = append(env,
 			variable+"="+model,
-			variable+"_NAME="+model+" ("+label+")",
-			variable+"_DESCRIPTION=OpenAI model, runs in place of "+label,
+			variable+"_NAME="+name+" ("+label+")",
+			variable+"_DESCRIPTION="+description,
 		)
 	}
 	return append(env,
 		"ANTHROPIC_BASE_URL="+baseURL,
 		"ANTHROPIC_AUTH_TOKEN="+token,
 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS="+contextTokens,
-		"CLAUDE_CODE_DISABLE_1M_CONTEXT=1",
+		"ANTHROPIC_DEFAULT_MODEL=opus",
 		"CLAUDE_CODE_ATTRIBUTION_HEADER=0",
 		"ENABLE_TOOL_SEARCH=true",
 	)

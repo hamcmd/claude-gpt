@@ -188,7 +188,7 @@ func TestToolsLoadedMidChatKeepTheCachedStart(t *testing.T) {
 func TestClaudeNeverSeesTheKeyOrOldSettings(t *testing.T) {
 	env := claudeEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=old", "ANTHROPIC_MODEL=old", "CLAUDE_CODE_USE_BEDROCK=1"}, "http://x", "token")
 	joined := strings.Join(env, "\n")
-	expect(t, joined, "PATH=/bin", "ANTHROPIC_BASE_URL=http://x", "ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.3-astra\n", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME=gpt-6.3-astra (Opus)")
+	expect(t, joined, "PATH=/bin", "ANTHROPIC_BASE_URL=http://x", "ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.3-astra\n", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME=gpt-6.3-astra (Opus)", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME=gpt-6.3-astra 1M (Fable)")
 	if strings.Contains(joined, "old") || strings.Contains(joined, "BEDROCK") {
 		t.Error("old provider settings leaked through")
 	}
@@ -280,7 +280,7 @@ func TestUnknownContentIsNotDropped(t *testing.T) {
 }
 
 func TestFullClaudeNamesAreMapped(t *testing.T) {
-	for name, want := range map[string]string{"claude-haiku-5-5": "gpt-6-luna", "claude-3-5-sonnet-latest": "gpt-6.2-sol", "claude-new": "gpt-6.3-astra", "gpt-6.1-terra": "gpt-6.1-terra"} {
+	for name, want := range map[string]string{"claude-haiku-5-5": "gpt-6-luna", "claude-3-5-sonnet-latest": "gpt-6.2-sol", "claude-new": "gpt-6.3-astra", "claude-fable-5-2": "gpt-6.3-astra", "gpt-6.3-astra[1m]": "gpt-6.3-astra", "gpt-6.1-terra": "gpt-6.1-terra"} {
 		if got := resolveModel(name); got != want {
 			t.Errorf("%s became %s", name, got)
 		}
