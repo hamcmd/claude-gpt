@@ -225,12 +225,17 @@ func errorBody(kind, message string) object {
 	return object{"type": "error", "error": object{"type": kind, "message": message}}
 }
 
+// planLimitCode means the ChatGPT plan, or the limit set for this app, is used up.
+const planLimitCode = "subscription_sharing_usage_limit_exceeded"
+
 func describeError(status int, failure openAIError) (int, string, string) {
 	message := failure.Message
 	if message == "" {
 		message = fmt.Sprintf("OpenAI returned status %d", status)
 	}
 	switch {
+	case failure.Code == planLimitCode:
+		return status, "rate_limit_error", message + " Manage usage: " + usagePage + " or run claude-gpt use key"
 	case failure.Code == "context_length_exceeded":
 		// Claude Code compacts the conversation when it sees this exact phrase.
 		return 400, "invalid_request_error", "prompt is too long: " + message

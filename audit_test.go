@@ -137,3 +137,13 @@ func FuzzResponse(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSwitchToClaude(f *testing.F) {
+	f.Add([]byte(`{"messages":[{"role":"assistant","content":[{"type":"thinking","signature":"openai:AA"},{"type":"text","text":"a"}]}]}`))
+	f.Add([]byte(`{"messages":[{"content":[{"type":"thinking","signature":"openai:"}]}],"messages":[]}`))
+	f.Fuzz(func(t *testing.T, body []byte) {
+		if got := withoutGPTReasoning(body); json.Valid(body) && !json.Valid(got) {
+			t.Errorf("%s became %s", body, got)
+		}
+	})
+}

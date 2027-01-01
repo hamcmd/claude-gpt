@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 target="$HOME/.local/bin"
-key_file="$HOME/.config/claude-gpt/key"
+folder="$HOME/.config/claude-gpt"
+key_file="$folder/key"
 original_path="$PATH"
 export PATH="$target:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
@@ -25,23 +26,49 @@ mkdir -p "$target"
 go build -trimpath -ldflags='-s -w' -o "$target/claude-gpt" .
 echo "Installed $target/claude-gpt"
 
-codex_key="$(plutil -extract OPENAI_API_KEY raw -o - "$HOME/.codex/auth.json" 2> /dev/null || true)"
-if [[ -n "$codex_key" && "$codex_key" != "<null>" ]]; then
-  echo "Using the OpenAI key Codex already has."
-elif [[ -s "$key_file" ]]; then
-  echo "Using the OpenAI key in $key_file."
-else
-  read -rsp "Paste your OpenAI API key (it stays hidden): " key
-  echo
-  if [[ -z "$key" ]]; then
-    echo "No key entered. Run this again when you have one." >&2
-    exit 1
+codex() {
+  local value
+  value="$(plutil -extract "$1" raw -o - "$HOME/.codex/auth.json" 2> /dev/null || true)"
+  [[ "$value" == "<null>" ]] || printf '%s' "$value"
+}
+
+use_key() {
+  if [[ -n "$(codex OPENAI_API_KEY)" ]]; then
+    echo "Using the OpenAI key Codex already has."
+  elif [[ -s "$key_file" ]]; then
+    echo "Using the OpenAI key in $key_file."
+  else
+    local key
+    read -rsp "Paste your OpenAI API key (it stays hidden): " key || true
+    echo
+    if [[ -z "$key" ]]; then
+      echo "No key entered. Run this again when you have one." >&2
+      exit 1
+    fi
+    mkdir -p "$folder"
+    chmod 700 "$folder"
+    install -m 600 /dev/null "$key_file"
+    printf '%s\n' "$key" > "$key_file"
+    echo "Saved to $key_file, readable only by you."
   fi
-  mkdir -p "$(dirname "$key_file")"
-  chmod 700 "$(dirname "$key_file")"
-  install -m 600 /dev/null "$key_file"
-  printf '%s\n' "$key" > "$key_file"
-  echo "Saved to $key_file, readable only by you."
+}
+
+if [[ -s "$folder/billing" ]]; then
+  "$target/claude-gpt" use
+elif [[ -t 0 ]]; then
+  suggested=2
+  [[ "$(codex auth_mode)" == chatgpt ]] && suggested=1
+  echo "How do you want to pay for GPT models? You can switch later with: claude-gpt use plan|key"
+  echo "  1) ChatGPT plan, signs in with your browser"
+  echo "  2) OpenAI API key, taken from Codex if it has one"
+  read -rp "Choose 1 or 2 [$suggested]: " choice
+  case "${choice:-$suggested}" in
+    1) "$target/claude-gpt" login ;;
+    2) use_key && "$target/claude-gpt" use key ;;
+    *) echo "Please run this again and choose 1 or 2." >&2; exit 1 ;;
+  esac
+else
+  use_key
 fi
 
 line='export PATH="$HOME/.local/bin:$PATH"'

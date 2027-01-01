@@ -1,43 +1,69 @@
 # claude-gpt
 
-Runs Claude Code on OpenAI models. `claude-gpt` takes the same options as `claude`, and plain `claude` is not changed.
+Runs Claude Code with Claude and GPT models side by side. Switch between them in the same chat, or let agents on different models work together. `claude-gpt` takes the same options as `claude`, and plain `claude` is not changed.
 
-It is one small Go program with no third-party packages. It starts a translator on a private local port, starts Claude Code pointed at it, and stops when Claude Code stops. Your OpenAI key goes only to OpenAI and is never passed to Claude Code.
+It is one small Go program with no third-party packages. It starts a translator on a private local port and points Claude Code at it. Claude requests go to Anthropic untouched, with your own Claude login. GPT requests are translated and go to OpenAI. It stops when Claude Code stops.
 
 ## Set up a Mac
 
-You need Claude Code installed first.
+You need Claude Code installed and signed in first.
 
 ```sh
 git clone https://github.com/hamcmd/claude-gpt && ./claude-gpt/install.sh
 ```
 
-The script installs Go with Homebrew if it is missing. It uses the OpenAI key Codex saved in `~/.codex/auth.json`, or asks for one. To update, run `git pull && ./install.sh`.
+The script installs Go with Homebrew if it is missing, then asks how to pay for GPT models: your ChatGPT plan or an OpenAI API key. If Codex has a key saved, it uses that one. To update, run `git pull && ./install.sh`.
+
+## ChatGPT plan or API key
+
+| Command | What it does |
+| --- | --- |
+| `claude-gpt login` | Signs in with ChatGPT in your browser and uses your plan |
+| `claude-gpt use plan` or `use key` | Switches, also for sessions that are already open |
+| `claude-gpt use` | Shows which one is in use |
+| `claude-gpt logout` | Signs out of ChatGPT |
+
+Plan sign-in uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), which is a preview. It never moves from your plan to a paid key by itself. Set limits in [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
 ## Models
 
-| In `/model` | Runs |
+It starts on GPT-6.3 Astra. Use `--model opus` or any other name to start elsewhere. `/model` lists the usual Claude models plus:
+
+| Row | Context |
 | --- | --- |
-| opus | gpt-6.3-astra, 272k context |
-| fable | gpt-6.3-astra, 1M context |
-| sonnet | gpt-6.2-sol, 272k context |
-| haiku, background work | gpt-6-luna, 272k context |
+| GPT-6.3 Astra | 272k |
+| GPT-6.3 Astra 1M | 1M, an API key pays double for input above 272k tokens |
+| GPT-6.2 Sol | 272k |
+| GPT-6 Luna | 272k, fastest |
 
 Change these at the top of `main.go`, then run `./install.sh` again.
 
+## A team of agents
+
+Two GPT agents are built in: `gpt-discovery`, which cannot edit files, and `gpt-worker`, which can. Start a Claude manager and ask for both:
+
+```sh
+claude-gpt --model fable
+```
+
+> Use gpt-discovery to find how billing works, then have an opus agent build the change. Review both.
+
+For your own agents, put a GPT name in the `model` field, such as `model: gpt-6.3-astra`.
+
 ## Good to know
 
-- Usage is billed to your OpenAI account. The cost Claude Code shows is not right for OpenAI models.
-- claude.ai connectors are off in these sessions. MCP servers set up on your Mac still load.
-- Sessions started here should be resumed here, with `claude-gpt --resume`.
-- Above 272k input tokens OpenAI charges double for input and 1.5x for output, on the whole request. Every choice compacts before that, except fable.
-- Anthropic does not support running Claude Code on other companies' models, so an update can break this.
-- In `/model`, Enter also saves the pick as the default for plain `claude` (as opus, sonnet or haiku). Press `s` to change only this session.
-- Auto mode works today because Claude Code runs its own safety check on the GPT model. Anthropic ends that on 16 February 2027. After that, auto mode here asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
-- Keep `claude-gpt` open while its chats run. Background sessions that outlive it lose their connection to OpenAI.
+- In a chat that used both, each company sees the whole chat, including what the other one wrote.
+- Claude usage counts against your Claude plan as usual. Small background jobs, such as chat titles, run on Claude Haiku even in a GPT chat.
+- The cost Claude Code shows is not right for GPT models.
+- In `/model`, Enter saves the pick as the default for plain `claude` too. Since that cannot run GPT, `claude-gpt` puts your old default back within a second.
+- The first answer after a switch rereads the whole chat, because the two companies do not share a cache.
+- Auto mode works on both. On GPT, Claude Code runs the safety check on a Claude model itself, and Anthropic ends that on 16 February 2027. After that, auto mode in GPT chats asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
+- If you pass your own `--settings`, the GPT rows are not added, but `--model gpt-6.3-astra` still works. The same goes for `--agents` and the GPT agents.
+- Keep `claude-gpt` open while its chats run. Background sessions that outlive it lose their connection.
+- Resume chats that used GPT with `claude-gpt --resume`.
 - It starts in Claude Code's flicker-free screen mode. Set `CLAUDE_CODE_NO_FLICKER=0` for the old one.
 - It refuses to start if a Claude Code settings file sets `ANTHROPIC_BASE_URL`, because that would send the chat somewhere else.
-- Claude Code itself still contacts Anthropic for its own services.
+- Anthropic does not support running Claude Code on other companies' models, so an update can break the GPT side.
 - To debug, set `CLAUDE_GPT_LOG=/some/file`. It logs models, sizes and token counts, never content.
 
 ## Test

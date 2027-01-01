@@ -43,10 +43,10 @@ func send(t *testing.T, token, body string, upstream http.HandlerFunc) (*http.Re
 	t.Helper()
 	openAI := httptest.NewServer(upstream)
 	defer openAI.Close()
-	local := httptest.NewServer(newProxy("openai-key", "local-token", openAI.URL))
+	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{bearer: "openai-key"}, nil }, "local-token", openAI.URL, "http://127.0.0.1:1"))
 	defer local.Close()
 	request, _ := http.NewRequest("POST", local.URL+"/v1/messages?beta=true", strings.NewReader(body))
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set(tokenHeader, token)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -185,12 +185,17 @@ func TestToolsLoadedMidChatKeepTheCachedStart(t *testing.T) {
 	}
 }
 
-func TestClaudeNeverSeesTheKeyOrOldSettings(t *testing.T) {
-	env := claudeEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=old", "ANTHROPIC_MODEL=old", "CLAUDE_CODE_USE_BEDROCK=1"}, "http://x", "token")
-	joined := strings.Join(env, "\n")
-	expect(t, joined, "PATH=/bin", "ANTHROPIC_BASE_URL=http://x", "ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.3-astra\n", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME=gpt-6.3-astra (Opus)", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME=gpt-6.3-astra 1M (Fable)")
-	if strings.Contains(joined, "old") || strings.Contains(joined, "BEDROCK") {
-		t.Error("old provider settings leaked through")
+func TestClaudeKeepsItsLoginButNoOtherGateway(t *testing.T) {
+	env := strings.Join(claudeEnv([]string{
+		"PATH=/bin", "ANTHROPIC_BASE_URL=https://old", "ANTHROPIC_AUTH_TOKEN=old-gateway", "CLAUDE_CODE_USE_BEDROCK=1",
+		"CLAUDE_CODE_OAUTH_TOKEN=mine", "ANTHROPIC_CUSTOM_HEADERS=X-Team: a",
+	}, "http://127.0.0.1:1", "token"), "\n")
+	expect(t, env, "PATH=/bin", "ANTHROPIC_BASE_URL=http://127.0.0.1:1", "CLAUDE_CODE_OAUTH_TOKEN=mine",
+		"ANTHROPIC_CUSTOM_HEADERS=X-Team: a\n"+tokenHeader+": token")
+	for _, gone := range []string{"https://old", "old-gateway", "BEDROCK", "ANTHROPIC_AUTH_TOKEN"} {
+		if strings.Contains(env, gone) {
+			t.Errorf("%s was passed on", gone)
+		}
 	}
 }
 
@@ -277,12 +282,4 @@ func TestUnknownContentIsNotDropped(t *testing.T) {
 	body := convert(t, `{"model":"gpt","messages":[{"role":"user","content":[
 		{"type":"search_result","source":"https://x","title":"Title","content":[{"type":"text","text":"Found"}]},{"type":"mystery"}]}]}`)
 	expect(t, body, `Title\nFound`, "[mystery content that could not be shown to this model]")
-}
-
-func TestFullClaudeNamesAreMapped(t *testing.T) {
-	for name, want := range map[string]string{"claude-haiku-5-5": "gpt-6-luna", "claude-3-5-sonnet-latest": "gpt-6.2-sol", "claude-new": "gpt-6.3-astra", "claude-fable-5-2": "gpt-6.3-astra", "gpt-6.3-astra[1m]": "gpt-6.3-astra", "gpt-6.1-terra": "gpt-6.1-terra"} {
-		if got := resolveModel(name); got != want {
-			t.Errorf("%s became %s", name, got)
-		}
-	}
 }

@@ -187,6 +187,29 @@ func convertRequest(request messagesRequest, sessionID string) object {
 	return body
 }
 
+// shapeForPlan fits a request to what OpenAI accepts from a ChatGPT plan: no output
+// limit, and functions listed in the input instead of at the top.
+func shapeForPlan(body object) {
+	delete(body, "max_output_tokens")
+	tools, _ := body["tools"].([]object)
+	functions, others := []object{}, []object{}
+	for _, tool := range tools {
+		if tool["type"] == "function" {
+			functions = append(functions, tool)
+		} else {
+			others = append(others, tool)
+		}
+	}
+	if len(functions) > 0 {
+		first := object{"type": "additional_tools", "role": "developer", "tools": functions}
+		body["input"] = append([]object{first}, body["input"].([]object)...)
+	}
+	delete(body, "tools")
+	if len(others) > 0 {
+		body["tools"] = others
+	}
+}
+
 func isWebSearch(tool tool) bool {
 	return strings.HasPrefix(tool.Type, "web_search")
 }
@@ -247,6 +270,10 @@ func convertMessages(request messagesRequest) []object {
 		}
 	}
 
+	// Claude Code puts a changing billing note for Anthropic first. It would break caching here.
+	if system := request.System; len(system) > 0 && strings.HasPrefix(system[0].Text, "x-anthropic-billing-header") {
+		request.System = system[1:]
+	}
 	if system := joinText(request.System); system != "" {
 		add("developer", []object{{"type": "input_text", "text": system}})
 	}

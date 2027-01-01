@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -20,16 +23,21 @@ const pingInterval = 15 * time.Second
 // Our pings hide a dead connection from Claude Code, so silence is limited here.
 var idleLimit = 5 * time.Minute
 
+// tokenHeader proves a request comes from our own Claude Code. It stays separate from
+// Authorization, which carries the user's Claude login.
+const tokenHeader = "X-Claude-Gpt-Token"
+
 type proxy struct {
-	key      string
-	token    string
-	upstream string
-	client   *http.Client
-	log      *log.Logger
+	credential func() (credential, error)
+	token      string
+	openAI     string
+	client     *http.Client
+	claude     *httputil.ReverseProxy
+	log        *log.Logger
 }
 
 // newProxy logs request shapes, never content, to the file named in CLAUDE_GPT_LOG.
-func newProxy(key, token, upstream string) http.Handler {
+func newProxy(credential func() (credential, error), token, openAI, anthropic string) http.Handler {
 	output := io.Discard
 	if path := os.Getenv("CLAUDE_GPT_LOG"); path != "" {
 		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
@@ -40,10 +48,103 @@ func newProxy(key, token, upstream string) http.Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = idleLimit
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingInterval, PingTimeout: pingInterval}
-	p := &proxy{key: key, token: token, upstream: upstream, client: &http.Client{Transport: transport, CheckRedirect: stopRedirect}, log: log.New(output, "", log.LstdFlags)}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/messages", p.messages)
-	return mux
+	p := &proxy{
+		credential: credential, token: token, openAI: openAI,
+		client: &http.Client{Transport: transport, CheckRedirect: stopRedirect},
+		log:    log.New(output, "", log.LstdFlags),
+	}
+	target, err := url.Parse(anthropic)
+	if err != nil {
+		panic(err)
+	}
+	p.claude = &httputil.ReverseProxy{
+		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		Transport:     transport,
+		FlushInterval: -1,
+		ErrorLog:      log.New(io.Discard, "", 0),
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			writeError(w, 502, "api_error", "could not reach Anthropic: "+err.Error())
+		},
+	}
+	return p
+}
+
+// ServeHTTP sends GPT requests to OpenAI and everything else to Anthropic as it came.
+func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(tokenHeader)), []byte(p.token)) != 1 {
+		writeError(w, 401, "authentication_error", "wrong local token")
+		return
+	}
+	r.Header.Del(tokenHeader)
+	if r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/messages") {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeError(w, 400, "invalid_request_error", err.Error())
+			return
+		}
+		var head struct {
+			Model string `json:"model"`
+		}
+		json.Unmarshal(body, &head)
+		if isGPT(head.Model) {
+			if r.URL.Path != "/v1/messages" {
+				writeError(w, 404, "not_found_error", "OpenAI models have no such endpoint")
+				return
+			}
+			p.messages(w, r, body)
+			return
+		}
+		p.log.Printf("model=%q to=anthropic path=%q bytes=%d", head.Model, r.URL.Path, len(body))
+		body = withoutGPTReasoning(body)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	}
+	p.claude.ServeHTTP(w, r)
+}
+
+// withoutGPTReasoning removes GPT's encrypted thinking, which Anthropic cannot read
+// and would reject. Every other byte stays, so caching and signatures still match.
+func withoutGPTReasoning(body []byte) []byte {
+	mark := []byte(`"` + signaturePrefix)
+	if !bytes.Contains(body, mark) {
+		return body
+	}
+	var request struct {
+		Messages json.RawMessage `json:"messages"`
+	}
+	var messages []json.RawMessage
+	if json.Unmarshal(body, &request) != nil || json.Unmarshal(request.Messages, &messages) != nil {
+		return body
+	}
+	kept := [][]byte{}
+	for _, raw := range messages {
+		var message struct {
+			Content json.RawMessage `json:"content"`
+		}
+		var content []json.RawMessage
+		if !bytes.Contains(raw, mark) || json.Unmarshal(raw, &message) != nil || json.Unmarshal(message.Content, &content) != nil {
+			kept = append(kept, raw)
+			continue
+		}
+		others := [][]byte{}
+		for _, part := range content {
+			var block struct {
+				Type      string `json:"type"`
+				Signature string `json:"signature"`
+			}
+			json.Unmarshal(part, &block)
+			if block.Type != "thinking" || !strings.HasPrefix(block.Signature, signaturePrefix) {
+				others = append(others, part)
+			}
+		}
+		if len(others) > 0 {
+			kept = append(kept, bytes.Replace(raw, message.Content, joinJSON(others), 1))
+		}
+	}
+	return bytes.Replace(body, request.Messages, joinJSON(kept), 1)
+}
+
+func joinJSON(items [][]byte) []byte {
+	return slices.Concat([]byte("["), bytes.Join(items, []byte(",")), []byte("]"))
 }
 
 // stopRedirect makes sure a conversation only ever goes to OpenAI's own address.
@@ -51,18 +152,12 @@ func stopRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
-	given := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if subtle.ConstantTimeCompare([]byte(given), []byte(p.token)) != 1 {
-		writeError(w, 401, "authentication_error", "wrong local token")
-		return
-	}
+func (p *proxy) messages(w http.ResponseWriter, r *http.Request, received []byte) {
 	var request messagesRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	if err := json.Unmarshal(received, &request); err != nil {
 		writeError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
-
 	if request.Thread.Type == "continue" {
 		// Only the newest messages were sent. This wording makes Claude Code resend all.
 		writeError(w, 400, "invalid_request_error", "capability_rejected: beta_header:message-threads-2026-08-12")
@@ -70,18 +165,28 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 	}
 	request.Model = resolveModel(request.Model)
 
+	credential, err := p.credential()
+	if err != nil {
+		w.Header().Set("X-Should-Retry", "false")
+		writeError(w, 401, "authentication_error", err.Error())
+		return
+	}
 	converted := convertRequest(request, r.Header.Get("X-Claude-Code-Session-Id"))
+	tools, _ := converted["tools"].([]object)
+	if credential.plan {
+		shapeForPlan(converted)
+	}
 	body, err := json.Marshal(converted)
 	if err != nil {
 		writeError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), "POST", p.upstream, bytes.NewReader(body))
+	upstream, err := http.NewRequestWithContext(r.Context(), "POST", p.openAI, bytes.NewReader(body))
 	if err != nil {
 		writeError(w, 500, "api_error", err.Error())
 		return
 	}
-	upstream.Header.Set("Authorization", "Bearer "+p.key)
+	upstream.Header.Set("Authorization", "Bearer "+credential.bearer)
 	upstream.Header.Set("Content-Type", "application/json")
 	response, err := p.client.Do(upstream)
 	if err != nil {
@@ -91,16 +196,17 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 	defer response.Body.Close()
 
 	w.Header().Set("Request-Id", response.Header.Get("X-Request-Id"))
-	tools, _ := converted["tools"].([]object)
 	reasoning := converted["reasoning"].(object)
-	shape := fmt.Sprintf("model=%q effort=%q tools=%d/%d messages=%d bytes=%d",
-		request.Model, reasoning["effort"], len(tools), len(request.Tools), len(request.Messages), len(body))
+	shape := fmt.Sprintf("model=%q plan=%t effort=%q tools=%d/%d messages=%d bytes=%d",
+		request.Model, credential.plan, reasoning["effort"], len(tools), len(request.Tools), len(request.Messages), len(body))
 	if response.StatusCode != http.StatusOK {
 		var wrapper struct {
-			Error openAIError `json:"error"`
+			Error  openAIError `json:"error"`
+			Detail string      `json:"detail"`
 		}
 		data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		json.Unmarshal(data, &wrapper)
+		wrapper.Error.Message = cmp.Or(wrapper.Error.Message, wrapper.Detail)
 		status, kind, message := describeError(response.StatusCode, wrapper.Error)
 		if status < 400 {
 			status = http.StatusBadGateway
@@ -109,7 +215,7 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 		if after := response.Header.Get("Retry-After"); after != "" {
 			w.Header().Set("Retry-After", after)
 		}
-		if wrapper.Error.Code == "insufficient_quota" || status == 401 || status == 403 {
+		if wrapper.Error.Code == "insufficient_quota" || wrapper.Error.Code == planLimitCode || status == 401 || status == 403 {
 			w.Header().Set("X-Should-Retry", "false")
 		}
 		writeError(w, status, kind, message)
