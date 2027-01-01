@@ -44,7 +44,7 @@ Change these at the top of `main.go`, then run `./install.sh` again.
 claude-gpt switch on
 ```
 
-With this on, new sessions carry on by themselves: on GPT-6.3 Astra when your Claude plan is used up, and on Opus when your GPT plan or key is. This covers the main chat and agents. Each message tries your own model first, so you move back once it resets. It is off by default, because with an API key it starts costing money. In auto mode, GPT then also does the safety check wherever Anthropic's server does not. Turn it off with `claude-gpt switch off`.
+With this on, new sessions carry on by themselves: on GPT-6.3 Astra when your Claude plan is used up, and on Opus when your GPT plan or key is. This covers the main chat and agents. Each message tries your own model first, so you move back once it resets. It is off by default, because with an API key it starts costing money. Turn it off with `claude-gpt switch off`.
 
 Claude limits and `/usage` show the same as in plain `claude`. GPT has no such display, so you only get a message when it runs out. See [ChatGPT usage](https://chatgpt.com/settings/usage) or your OpenAI billing page.
 
@@ -67,7 +67,7 @@ For your own agents, put a GPT name in the `model` field, such as `model: gpt-6.
 - The cost Claude Code shows is not right for GPT models.
 - In `/model`, Enter saves the pick as the default for plain `claude` too. Since that cannot run GPT, `claude-gpt` puts your old default back within a second.
 - The first answer after a switch rereads the whole chat, because the two companies do not share a cache.
-- Auto mode works on both. On GPT, Claude Code runs the safety check itself, on a Claude model unless switching is on, and Anthropic ends that on 16 February 2027. After that, auto mode in GPT chats asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
+- Auto mode works on both. Claude chats use Anthropic's own safety check. In GPT chats Claude Code runs the check on GPT-6.2 Sol, which with an API key costs about 7 cents for the first check in a chat and under half a cent for each one after. Set `CLAUDE_CODE_AUTO_MODE_MODEL` to use another model. Anthropic ends this kind of check on 16 February 2027. After that, auto mode in GPT chats asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
 - If you pass your own `--settings`, the GPT rows are not added, but `--model gpt-6.3-astra` still works. The same goes for `--agents` and the GPT agents.
 - Keep `claude-gpt` open while its chats run. Background sessions that outlive it lose their connection.
 - Resume chats that used GPT with `claude-gpt --resume`.

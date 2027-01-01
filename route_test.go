@@ -110,6 +110,13 @@ func TestMissingLoginSaysWhatToDo(t *testing.T) {
 	}
 }
 
+func TestSafetyModelCanBeChanged(t *testing.T) {
+	expect(t, strings.Join(claudeEnv(nil, "", ""), "\n"), "CLAUDE_CODE_AUTO_MODE_MODEL=gpt-6.2-sol")
+	if env := claudeEnv([]string{"CLAUDE_CODE_AUTO_MODE_MODEL=mine"}, "", ""); slices.Contains(env, "CLAUDE_CODE_AUTO_MODE_MODEL=gpt-6.2-sol") {
+		t.Error("the user's own choice was overridden")
+	}
+}
+
 func TestPickerAndAgentsAreAddedUnlessGiven(t *testing.T) {
 	args := claudeArgs([]string{"-p", "hi"}, "opus", true)
 	var settings struct {

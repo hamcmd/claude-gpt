@@ -69,6 +69,11 @@ var gptAgents = map[string]agent{
 	},
 }
 
+// safetyModel does auto mode's safety check where Anthropic's server does not, which
+// is every GPT chat. It matches Claude's own choice, Sonnet 5, in size. The smaller
+// Luna let a dangerous command through when tried on real checks.
+const safetyModel = "gpt-6.2-sol"
+
 // backupModels are tried in order when a model is out of usage. The first one covers
 // Claude and the second covers GPT.
 var backupModels = []string{gptModels[0].ID, "opus"}
@@ -146,10 +151,6 @@ func run(args []string) (int, error) {
 	command := exec.Command(claude, claudeArgs(args, account.startModel(), switching)...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
 	command.Env = claudeEnv(os.Environ(), "http://"+listener.Addr().String(), token)
-	if switching && os.Getenv("CLAUDE_CODE_AUTO_MODE_MODEL") == "" {
-		// A chat that moved to GPT must not depend on Claude for auto mode's safety check.
-		command.Env = append(command.Env, "CLAUDE_CODE_AUTO_MODE_MODEL="+backupModels[0])
-	}
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -239,9 +240,15 @@ func claudeEnv(current []string, baseURL, token string) []string {
 	dropped := []string{"ANTHROPIC_BASE_URL=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDE_CODE_USE_"}
 	headers := tokenHeader + ": " + token
 	env := []string{}
-	// Claude Code can pick its older, flickering screen mode when it runs this way.
-	if !slices.ContainsFunc(current, func(entry string) bool { return strings.HasPrefix(entry, "CLAUDE_CODE_NO_FLICKER=") }) {
-		env = append(env, "CLAUDE_CODE_NO_FLICKER=1")
+	for _, setting := range []string{
+		// Claude Code can pick its older, flickering screen mode when it runs this way.
+		"CLAUDE_CODE_NO_FLICKER=1",
+		"CLAUDE_CODE_AUTO_MODE_MODEL=" + safetyModel,
+	} {
+		name, _, _ := strings.Cut(setting, "=")
+		if !slices.ContainsFunc(current, func(entry string) bool { return strings.HasPrefix(entry, name+"=") }) {
+			env = append(env, setting)
+		}
 	}
 	for _, entry := range bypassProxy(current) {
 		if existing, ok := strings.CutPrefix(entry, "ANTHROPIC_CUSTOM_HEADERS="); ok {
