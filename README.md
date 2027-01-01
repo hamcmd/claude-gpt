@@ -9,7 +9,7 @@ It is one small Go program with no third-party packages. It starts a translator 
 You need Claude Code installed first.
 
 ```sh
-gh repo clone hamcmd/claude-gpt && ./claude-gpt/install.sh
+git clone https://github.com/hamcmd/claude-gpt && ./claude-gpt/install.sh
 ```
 
 The script installs Go with Homebrew if it is missing. It uses the OpenAI key Codex saved in `~/.codex/auth.json`, or asks for one. To update, run `git pull && ./install.sh`.
