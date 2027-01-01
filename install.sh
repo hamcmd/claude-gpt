@@ -26,7 +26,7 @@ go build -trimpath -ldflags='-s -w' -o "$target/claude-gpt" .
 echo "Installed $target/claude-gpt"
 
 codex_key="$(plutil -extract OPENAI_API_KEY raw -o - "$HOME/.codex/auth.json" 2> /dev/null || true)"
-if [[ "$codex_key" == sk-* ]]; then
+if [[ -n "$codex_key" && "$codex_key" != "<null>" ]]; then
   echo "Using the OpenAI key Codex already has."
 elif [[ -s "$key_file" ]]; then
   echo "Using the OpenAI key in $key_file."
@@ -38,14 +38,16 @@ else
     exit 1
   fi
   mkdir -p "$(dirname "$key_file")"
-  (umask 077 && printf '%s\n' "$key" > "$key_file")
+  chmod 700 "$(dirname "$key_file")"
+  install -m 600 /dev/null "$key_file"
+  printf '%s\n' "$key" > "$key_file"
   echo "Saved to $key_file, readable only by you."
 fi
 
 line='export PATH="$HOME/.local/bin:$PATH"'
 if ! PATH="$original_path" zsh -ic 'print -r -- $PATH' 2> /dev/null | tr ':' '\n' | grep -qxF "$target"; then
-  printf '\n%s\n' "$line" >> "$HOME/.zshrc"
-  echo "Added ~/.local/bin to your PATH in ~/.zshrc. Open a new terminal window."
+  printf '\n%s\n' "$line" >> "${ZDOTDIR:-$HOME}/.zshrc"
+  echo "Added ~/.local/bin to your PATH in ${ZDOTDIR:-$HOME}/.zshrc. Open a new terminal window."
 fi
 
 echo "Done. Run: claude-gpt"

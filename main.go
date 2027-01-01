@@ -4,19 +4,24 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // The opus/sonnet/haiku names stay in use so /model never saves a GPT name into
@@ -67,6 +72,9 @@ func run(args []string) (int, error) {
 	if err != nil {
 		return 0, errors.New("claude is not installed or not on your PATH")
 	}
+	if err := checkSettings(settingsFiles(home)...); err != nil {
+		return 0, err
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
@@ -75,7 +83,12 @@ func run(args []string) (int, error) {
 	rand.Read(secret)
 	token := hex.EncodeToString(secret)
 
-	go http.Serve(listener, newProxy(key, token, "https://api.openai.com/v1/responses"))
+	server := &http.Server{
+		Handler:           newProxy(key, token, "https://api.openai.com/v1/responses"),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
+	go server.Serve(listener)
 
 	command := exec.Command(claude, args...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -125,10 +138,62 @@ func loadKey(home string) (string, error) {
 	return "", fmt.Errorf("no OpenAI API key in ~/.codex/auth.json or %s. Run install.sh to add one", path)
 }
 
+func settingsFiles(home string) []string {
+	config := cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude"))
+	return []string{
+		filepath.Join(config, "settings.json"),
+		filepath.Join(".claude", "settings.json"),
+		filepath.Join(".claude", "settings.local.json"),
+	}
+}
+
+// checkSettings refuses settings that beat ours and would send the chat elsewhere.
+func checkSettings(paths ...string) error {
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var settings struct {
+			Env map[string]any `json:"env"`
+		}
+		if json.Unmarshal(data, &settings) == nil && settings.Env["ANTHROPIC_BASE_URL"] != nil {
+			return fmt.Errorf("%s sets ANTHROPIC_BASE_URL, which would send this chat there instead of OpenAI. Remove it first", path)
+		}
+	}
+	return nil
+}
+
+// bypassProxy keeps the chat off any web proxy on its way to our local port.
+func bypassProxy(env []string) []string {
+	values := map[string]string{}
+	others := []string{}
+	for _, entry := range env {
+		name, value, _ := strings.Cut(entry, "=")
+		if name == "NO_PROXY" || name == "no_proxy" {
+			values[name] = value
+		} else {
+			others = append(others, entry)
+		}
+	}
+	for name, fallback := range map[string]string{"NO_PROXY": "no_proxy", "no_proxy": "NO_PROXY"} {
+		value := "127.0.0.1"
+		if existing := cmp.Or(values[name], values[fallback]); existing != "" {
+			value = existing + "," + value
+		}
+		others = append(others, name+"="+value)
+	}
+	return others
+}
+
 func claudeEnv(current []string, baseURL, token string) []string {
 	dropped := []string{"ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_TOKEN="}
 	env := []string{}
-	for _, entry := range current {
+	// Claude Code can pick its older, flickering screen mode when it runs this way.
+	if !slices.ContainsFunc(current, func(entry string) bool { return strings.HasPrefix(entry, "CLAUDE_CODE_NO_FLICKER=") }) {
+		env = append(env, "CLAUDE_CODE_NO_FLICKER=1")
+	}
+	for _, entry := range bypassProxy(current) {
 		keep := true
 		for _, prefix := range dropped {
 			keep = keep && !strings.HasPrefix(entry, prefix)

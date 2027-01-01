@@ -34,10 +34,15 @@ Change these at the top of `main.go`, then run `./install.sh` again.
 - Anthropic does not support running Claude Code on other companies' models, so an update can break this.
 - In `/model`, Enter also saves the pick as the default for plain `claude` (as opus, sonnet or haiku). Press `s` to change only this session.
 - Auto mode works today because Claude Code runs its own safety check on the GPT model. Anthropic ends that on 16 February 2027. After that, auto mode here asks you about most actions, or denies them in `-p` runs. See [the docs](https://code.claude.com/docs/en/auto-mode-classifier-billing).
+- Keep `claude-gpt` open while its chats run. Background sessions that outlive it lose their connection to OpenAI.
+- It starts in Claude Code's flicker-free screen mode. Set `CLAUDE_CODE_NO_FLICKER=0` for the old one.
+- It refuses to start if a Claude Code settings file sets `ANTHROPIC_BASE_URL`, because that would send the chat somewhere else.
+- Claude Code itself still contacts Anthropic for its own services.
 - To debug, set `CLAUDE_GPT_LOG=/some/file`. It logs models, sizes and token counts, never content.
 
 ## Test
 
 ```sh
 go test ./...
+go test -run xxx -fuzz FuzzResponse -fuzztime 30s .
 ```

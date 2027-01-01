@@ -104,8 +104,14 @@ func (b *blocks) UnmarshalJSON(data []byte) error {
 		return nil
 	case '[':
 		return json.Unmarshal(data, (*[]block)(b))
+	case '{':
+		var single block
+		if err := json.Unmarshal(data, &single); err != nil {
+			return err
+		}
+		*b = blocks{single}
+		return nil
 	default:
-		// Server tool results can hold a single object that has no OpenAI equivalent.
 		*b = nil
 		return nil
 	}
@@ -348,9 +354,10 @@ func convertPart(block block) object {
 	case "tool_reference":
 		return object{"type": "input_text", "text": fmt.Sprintf("Tool %s is now loaded and can be called.", block.ToolName)}
 	case "image":
-		if block.Source != nil {
+		if block.Source != nil && (block.Source.Type == "url" || block.Source.Type == "base64") {
 			return object{"type": "input_image", "image_url": sourceURL(block)}
 		}
+		return placeholder(block)
 	case "document":
 		switch {
 		case block.Source == nil:
@@ -365,15 +372,20 @@ func convertPart(block block) object {
 			}
 			return object{"type": "input_file", "filename": name, "file_data": sourceURL(block)}
 		}
+		return placeholder(block)
 	default:
-		// Say something was here instead of dropping it silently.
-		text := strings.TrimSpace(block.Title + "\n" + joinText(block.Content))
-		if text == "" {
-			text = "[" + block.Type + " content that could not be shown to this model]"
-		}
-		return object{"type": "input_text", "text": text}
+		return placeholder(block)
 	}
 	return nil
+}
+
+// placeholder says something was here instead of dropping it silently.
+func placeholder(block block) object {
+	text := strings.TrimSpace(block.Title + "\n" + joinText(block.Content))
+	if text == "" {
+		text = "[" + block.Type + " content that could not be shown to this model]"
+	}
+	return object{"type": "input_text", "text": text}
 }
 
 func sourceURL(block block) string {

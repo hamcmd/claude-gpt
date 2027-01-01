@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,7 +32,7 @@ type proxy struct {
 func newProxy(key, token, upstream string) http.Handler {
 	output := io.Discard
 	if path := os.Getenv("CLAUDE_GPT_LOG"); path != "" {
-		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
 			output = file
 		}
 	}
@@ -39,10 +40,15 @@ func newProxy(key, token, upstream string) http.Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = idleLimit
 	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingInterval, PingTimeout: pingInterval}
-	p := &proxy{key: key, token: token, upstream: upstream, client: &http.Client{Transport: transport}, log: log.New(output, "", log.LstdFlags)}
+	p := &proxy{key: key, token: token, upstream: upstream, client: &http.Client{Transport: transport, CheckRedirect: stopRedirect}, log: log.New(output, "", log.LstdFlags)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/messages", p.messages)
 	return mux
+}
+
+// stopRedirect makes sure a conversation only ever goes to OpenAI's own address.
+func stopRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +93,7 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Request-Id", response.Header.Get("X-Request-Id"))
 	tools, _ := converted["tools"].([]object)
 	reasoning := converted["reasoning"].(object)
-	shape := fmt.Sprintf("model=%s effort=%v tools=%d/%d messages=%d bytes=%d",
+	shape := fmt.Sprintf("model=%q effort=%q tools=%d/%d messages=%d bytes=%d",
 		request.Model, reasoning["effort"], len(tools), len(request.Tools), len(request.Messages), len(body))
 	if response.StatusCode != http.StatusOK {
 		var wrapper struct {
@@ -96,7 +102,10 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 		json.Unmarshal(data, &wrapper)
 		status, kind, message := describeError(response.StatusCode, wrapper.Error)
-		p.log.Printf("%s status=%d code=%s", shape, response.StatusCode, wrapper.Error.Code)
+		if status < 400 {
+			status = http.StatusBadGateway
+		}
+		p.log.Printf("%s status=%d code=%q", shape, response.StatusCode, wrapper.Error.Code)
 		if after := response.Header.Get("Retry-After"); after != "" {
 			w.Header().Set("Retry-After", after)
 		}
@@ -132,6 +141,11 @@ func (p *proxy) messages(w http.ResponseWriter, r *http.Request) {
 	p.log.Printf("%s input=%d cached=%d output=%d", shape, result.usage.InputTokens, result.usage.Details.Cached, result.usage.OutputTokens)
 }
 
+// essentialEvents must be readable. Others can change shape without harm.
+var essentialEvents = []string{
+	"response.output_text.delta", "response.output_item.done", "response.completed", "response.incomplete", "response.failed",
+}
+
 // translate reads the OpenAI stream, pinging while the model thinks silently.
 func translate(stream io.Reader, result *translator, ping func()) {
 	events := make(chan openAIEvent)
@@ -144,7 +158,12 @@ func translate(stream io.Reader, result *translator, ping func()) {
 			line, err := reader.ReadBytes('\n')
 			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {
 				var event openAIEvent
-				if json.Unmarshal(data, &event) == nil {
+				if err := json.Unmarshal(data, &event); err != nil && slices.Contains(essentialEvents, event.Type) {
+					event = openAIEvent{Type: "error", Message: "OpenAI sent an answer that could not be read"}
+				} else if err != nil {
+					continue
+				}
+				if event.Type != "" {
 					select {
 					case events <- event:
 					case <-stopped:

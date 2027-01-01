@@ -33,6 +33,7 @@ type openAIEvent struct {
 		CallID    string `json:"call_id"`
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
+		Status    string `json:"status"`
 		Encrypted string `json:"encrypted_content"`
 		Action    struct {
 			Type    string `json:"type"`
@@ -66,6 +67,7 @@ type translator struct {
 	emit     func(event string, data object)
 	index    int
 	open     string
+	started  bool
 	usedTool bool
 	thoughts int
 	done     bool
@@ -102,15 +104,22 @@ func (t *translator) fail(failure openAIError) {
 	t.emit("error", errorBody(kind, message))
 }
 
-func (t *translator) handle(event openAIEvent) {
-	switch event.Type {
-	case "response.created":
+func (t *translator) begin(id string) {
+	if !t.started {
+		t.started = true
 		t.emit("message_start", object{"type": "message_start", "message": object{
-			"id": strings.Replace(event.Response.ID, "resp_", "msg_", 1), "type": "message", "role": "assistant",
+			"id": strings.Replace(id, "resp_", "msg_", 1), "type": "message", "role": "assistant",
 			"model": t.model, "content": []object{}, "stop_reason": nil, "stop_sequence": nil,
 			"usage": object{"input_tokens": 0, "output_tokens": 0},
 		}})
+	}
+}
 
+func (t *translator) handle(event openAIEvent) {
+	if event.Type != "error" && event.Type != "response.failed" {
+		t.begin(event.Response.ID)
+	}
+	switch event.Type {
 	case "response.reasoning_summary_text.delta":
 		t.ensure("thinking", newThinking())
 		t.delta(object{"type": "thinking_delta", "thinking": event.Delta})
@@ -174,6 +183,9 @@ func (t *translator) finishItem(event openAIEvent) {
 			t.stop()
 		}
 	case "function_call":
+		if item.Status == "incomplete" {
+			return
+		}
 		t.usedTool = true
 		t.start("tool_use", object{"type": "tool_use", "id": item.CallID, "name": item.Name, "input": object{}})
 		t.delta(object{"type": "input_json_delta", "partial_json": cmp.Or(item.Arguments, "{}")})
@@ -269,9 +281,14 @@ func (c *collector) emit(event string, data object) {
 		}
 	case "content_block_stop":
 		current := c.content[len(c.content)-1]
-		if current["input"] != nil && json.Valid([]byte(c.partial.String())) {
-			current["input"] = json.RawMessage(c.partial.String())
+		if current["input"] == nil {
+			return
 		}
+		if !json.Valid([]byte(c.partial.String())) {
+			c.failure = errorBody("api_error", "OpenAI sent a tool call that could not be read")
+			return
+		}
+		current["input"] = json.RawMessage(c.partial.String())
 	case "message_delta":
 		c.message["content"] = append([]object{}, c.content...)
 		c.message["stop_reason"] = data["delta"].(object)["stop_reason"]
@@ -285,14 +302,19 @@ func (c *collector) emit(event string, data object) {
 // ponytail: whole messages only. Claude Code uses them for short safety checks,
 // which never stream. Streaming would need text held back while it might match.
 func (c *collector) stopAt(sequences []string) {
-	for _, block := range c.content {
+	for index, block := range c.content {
 		text, _ := block["text"].(string)
+		cut, found := len(text), ""
 		for _, sequence := range sequences {
-			if before, _, found := strings.Cut(text, sequence); found && sequence != "" {
-				text = before
-				block["text"] = text
-				c.message["stop_reason"], c.message["stop_sequence"] = "stop_sequence", sequence
+			if at := strings.Index(text, sequence); sequence != "" && at >= 0 && at < cut {
+				cut, found = at, sequence
 			}
+		}
+		if found != "" {
+			block["text"] = text[:cut]
+			c.message["content"] = c.content[:index+1]
+			c.message["stop_reason"], c.message["stop_sequence"] = "stop_sequence", found
+			return
 		}
 	}
 }
