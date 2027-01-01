@@ -102,7 +102,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 func TestLogIsPrivateAndCannotBeForged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "log")
 	os.WriteFile(path, nil, 0o644)
-	t.Setenv("CLAUDEX_LOG", path)
+	t.Setenv("CHADEX_LOG", path)
 	send(t, "local-token", `{"model":"gpt\nforged line","messages":[{"role":"user","content":"private words"}]}`, stream(completed))
 	info, _ := os.Stat(path)
 	data, _ := os.ReadFile(path)

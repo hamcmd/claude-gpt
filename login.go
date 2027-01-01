@@ -102,7 +102,7 @@ func (a *account) lock() (func(), error) {
 }
 
 func (a *account) planToken() (string, error) {
-	signedOut := errors.New("your ChatGPT sign-in has ended. Run claudex login, or claudex use key")
+	signedOut := errors.New("your ChatGPT sign-in has ended. Run chadex login, or chadex use key")
 	saved, err := a.load()
 	if err == nil && saved.AccessToken != "" && time.Until(saved.ExpiresAt) > refreshEarly {
 		return saved.AccessToken, nil
@@ -228,7 +228,7 @@ func (a *account) login(output io.Writer) error {
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
 	}
 	if saved.ClientID == "" {
-		query.Set("agent_name_hint", "claudex")
+		query.Set("agent_name_hint", "chadex")
 	} else if saved.Email != "" {
 		query.Set("login_hint", saved.Email)
 	}
@@ -246,7 +246,7 @@ func (a *account) login(output io.Writer) error {
 	select {
 	case answer = <-answers:
 	case <-time.After(signInLimit):
-		return errors.New("nobody finished the sign-in in time. Run claudex login to try again")
+		return errors.New("nobody finished the sign-in in time. Run chadex login to try again")
 	}
 	// Lets the browser receive its page before the program exits.
 	ending, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -258,7 +258,7 @@ func (a *account) login(output io.Writer) error {
 	}
 	issued := answer.Get("client_id")
 	if saved.ClientID != "" && issued != "" && issued != saved.ClientID || saved.ClientID == "" && issued == "" {
-		return errors.New("OpenAI answered for a different app registration. Run claudex logout, then login again")
+		return errors.New("OpenAI answered for a different app registration. Run chadex logout, then login again")
 	}
 	saved.ClientID = cmp.Or(saved.ClientID, issued)
 	reply, err := a.tokens(url.Values{
@@ -273,10 +273,10 @@ func (a *account) login(output io.Writer) error {
 		return err
 	}
 	if saved.Subject != "" && saved.Subject != claims.Subject {
-		return errors.New("that is a different ChatGPT account. Run claudex logout first to switch accounts")
+		return errors.New("that is a different ChatGPT account. Run chadex logout first to switch accounts")
 	}
 	if !slices.Contains(strings.Fields(reply.Scope), planScope) {
-		return errors.New("ChatGPT signed you in but did not allow plan usage. Allow it in the browser, or run claudex use key")
+		return errors.New("ChatGPT signed you in but did not allow plan usage. Allow it in the browser, or run chadex use key")
 	}
 	saved.Subject, saved.Email = claims.Subject, claims.Email
 	saved.keep(reply)
@@ -302,7 +302,7 @@ func callbackPage(state string, answers chan<- url.Values) http.Handler {
 	mux.HandleFunc("GET /auth/callback", func(w http.ResponseWriter, r *http.Request) {
 		answer := r.URL.Query()
 		if subtle.ConstantTimeCompare([]byte(answer.Get("state")), []byte(state)) != 1 {
-			http.Error(w, "This sign-in does not match the one claudex started.", http.StatusBadRequest)
+			http.Error(w, "This sign-in does not match the one chadex started.", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -406,9 +406,9 @@ func (a *account) logout(output io.Writer) error {
 	if err := a.save(planSession{HostID: saved.HostID}); err != nil {
 		return err
 	}
-	fmt.Fprintln(output, "Signed out of ChatGPT on this Mac. To keep using GPT models, run claudex use key or claudex login.")
+	fmt.Fprintln(output, "Signed out of ChatGPT on this Mac. To keep using GPT models, run chadex use key or chadex login.")
 	if !revoked {
-		fmt.Fprintln(output, "OpenAI did not confirm it. Disconnect claudex in ChatGPT settings to be sure.")
+		fmt.Fprintln(output, "OpenAI did not confirm it. Disconnect chadex in ChatGPT settings to be sure.")
 	}
 	return nil
 }

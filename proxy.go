@@ -29,7 +29,7 @@ var idleLimit = 5 * time.Minute
 
 // tokenHeader proves a request comes from our own Claude Code. It stays separate from
 // Authorization, which carries the user's Claude login.
-const tokenHeader = "X-Claudex-Token"
+const tokenHeader = "X-Chadex-Token"
 
 type proxy struct {
 	credential func() (credential, error)
@@ -45,10 +45,10 @@ type proxy struct {
 	unreviewed atomic.Bool // Claude Code last asked Claude without Anthropic's safety check
 }
 
-// newProxy logs request shapes, never content, to the file named in CLAUDEX_LOG.
+// newProxy logs request shapes, never content, to the file named in CHADEX_LOG.
 func newProxy(credential func() (credential, error), token, openAI, anthropic string, switching bool) *proxy {
 	output := io.Discard
-	if path := os.Getenv("CLAUDEX_LOG"); path != "" {
+	if path := os.Getenv("CHADEX_LOG"); path != "" {
 		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
 			output = file
 		}
@@ -151,7 +151,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.signedOut {
 		w.Header().Set("X-Should-Retry", "false")
-		writeError(w, 401, "authentication_error", "You are not signed in to Claude. Pick a GPT model in /model, or run claude auth login and start claudex again")
+		writeError(w, 401, "authentication_error", "You are not signed in to Claude. Pick a GPT model in /model, or run claude auth login and start chadex again")
 		return
 	}
 	p.claude.ServeHTTP(w, r)

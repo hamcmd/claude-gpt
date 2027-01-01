@@ -11,7 +11,7 @@ import (
 )
 
 // Claude Code reopens a chat on the model that answered last, and plain claude cannot
-// run GPT. So when claudex closes, the last answer of each chat that used GPT gets a
+// run GPT. So when chadex closes, the last answer of each chat that used GPT gets a
 // Claude model's name. Nothing else in the chat changes.
 
 // reopenModel is used for chats Claude never answered in. Short names do not work here.
@@ -27,7 +27,7 @@ func reopenOnClaude(projects string, sessions []string) {
 		paths, _ := filepath.Glob(filepath.Join(projects, "*", session+".jsonl"))
 		for _, path := range paths {
 			if err := renameLastAnswer(path); err != nil {
-				fmt.Fprintln(os.Stderr, "claudex: to reopen this chat in plain claude, add --model opus:", err)
+				fmt.Fprintln(os.Stderr, "chadex: to reopen this chat in plain claude, add --model opus:", err)
 			}
 		}
 	}
@@ -52,7 +52,7 @@ func renameLastAnswer(path string) error {
 	}
 
 	// The chat is replaced in one step, so a crash cannot leave half of it.
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".claudex-*")
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".chadex-*")
 	if err != nil {
 		return err
 	}

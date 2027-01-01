@@ -120,7 +120,7 @@ func (a *account) showUsage(output io.Writer, now time.Time) {
 			fmt.Fprintln(output)
 		}
 	}
-	fmt.Fprintln(output, "This counts GPT through claudex on this Mac. Costs are estimates from OpenAI's list prices.")
+	fmt.Fprintln(output, "This counts GPT through chadex on this Mac. Costs are estimates from OpenAI's list prices.")
 	if a.billing() == billPlan {
 		fmt.Fprintln(output, "OpenAI does not tell apps how much of your plan is left. See", usagePage)
 	}

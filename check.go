@@ -33,8 +33,8 @@ const (
 )
 
 const (
-	checkPath     = "/claudex/check"
-	tokenVariable = "CLAUDEX_TOKEN"
+	checkPath     = "/chadex/check"
+	tokenVariable = "CHADEX_TOKEN"
 	checkTries    = 2
 )
 

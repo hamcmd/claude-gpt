@@ -1,4 +1,4 @@
-// claudex runs Claude Code with Claude and GPT models side by side. It serves the
+// chadex runs Claude Code with Claude and GPT models side by side. It serves the
 // Anthropic Messages API on a private local port, passes Claude requests to
 // Anthropic untouched, translates GPT requests to the OpenAI Responses API, and
 // lives only as long as the Claude Code session it starts.
@@ -94,7 +94,7 @@ const longContext = 272_000
 func main() {
 	code, err := run(os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "claudex:", err)
+		fmt.Fprintln(os.Stderr, "chadex:", err)
 		os.Exit(1)
 	}
 	os.Exit(code)

@@ -15,8 +15,8 @@ go test ./...
 rm -rf bin/release
 mkdir -p bin/release
 for processor in arm64 amd64; do
-  GOOS=darwin GOARCH="$processor" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "bin/release/claudex-$processor" .
+  GOOS=darwin GOARCH="$processor" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "bin/release/chadex-$processor" .
 done
 cd bin/release
-shasum -a 256 claudex-* > checksums.txt
-gh release create "$version" claudex-arm64 claudex-amd64 checksums.txt --target "$(git rev-parse HEAD)" --title "$version" --generate-notes
+shasum -a 256 chadex-* > checksums.txt
+gh release create "$version" chadex-arm64 chadex-amd64 checksums.txt --target "$(git rev-parse HEAD)" --title "$version" --generate-notes

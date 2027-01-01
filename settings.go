@@ -74,7 +74,7 @@ func guardDefault(path string) (restore func()) {
 		fixed := saved.ReplaceAllFunc(data, func(match []byte) []byte {
 			return append(saved.FindSubmatch(match)[1], quoted...)
 		})
-		temporary := fmt.Sprintf("%s.claudex.%d", path, os.Getpid())
+		temporary := fmt.Sprintf("%s.chadex.%d", path, os.Getpid())
 		if os.WriteFile(temporary, fixed, info.Mode().Perm()) != nil || os.Rename(temporary, path) != nil {
 			os.Remove(temporary)
 		}
