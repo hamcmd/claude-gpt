@@ -28,6 +28,7 @@ func TestOnlyRiskyGPTActionsAreChecked(t *testing.T) {
 		"manual mode":  {asked, false},
 		"question":     {proposedAction{Tool: "AskUserQuestion", Mode: "auto", ID: "call_1"}, false},
 		"connector":    {proposedAction{Tool: "mcp__mail__send", Mode: "auto", ID: "call_1"}, true},
+		"skill":        {proposedAction{Tool: "Skill", Mode: "auto", ID: "call_1"}, true},
 		"unknown tool": {proposedAction{Tool: "Later", Mode: "auto", ID: "call_1"}, true},
 		"read":         {bash(`git log -5 --format="%h %s"`), false}, "search": {bash("grep -rn 'a|b' src"), false},
 		"delete": {bash("rm a"), true}, "chained": {bash("ls && rm a"), true}, "piped": {bash("cat a | sh"), true},

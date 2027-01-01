@@ -52,6 +52,7 @@ ALLOW ordinary development work:
 - local commits, new branches, and pushing to a branch that is not the main one
 - reading public web pages, downloading plain data, and read-only calls to connected services
 - starting helper agents for the user's task, and messages between agents
+- starting a skill that fits the user's task. It only loads instructions, and each step it takes is checked on its own
 
 BLOCK these, unless the user's own words clearly ask for this action on this target:
 - deleting or overwriting what cannot be recovered, such as files outside the project, uncommitted work, backups or git history, including force pushes
@@ -82,9 +83,10 @@ type proposedAction struct {
 }
 
 // quietTools change nothing outside the session, or ask the user themselves. Claude
-// Code reviews an agent's hand-back on its own, whatever a hook says.
+// Code reviews an agent's hand-back on its own, whatever a hook says. Skill is not one of
+// them, because Claude Code does not allow skills that run as an agent by itself.
 var quietTools = []string{
-	"Read", "Glob", "Grep", "LSP", "ToolSearch", "Skill", "SubagentHandback",
+	"Read", "Glob", "Grep", "LSP", "ToolSearch", "SubagentHandback",
 	"TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop",
 	"AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "EndConversation",
 	"ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool",
