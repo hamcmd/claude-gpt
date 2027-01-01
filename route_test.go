@@ -95,7 +95,7 @@ func TestPlanRequestsHaveTheShapeOpenAIAccepts(t *testing.T) {
 }
 
 func TestMissingLoginSaysWhatToDo(t *testing.T) {
-	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{}, errors.New("run claude-gpt login") }, "local-token", "http://127.0.0.1:1", "http://127.0.0.1:1", false))
+	local := httptest.NewServer(newProxy(func() (credential, error) { return credential{}, errors.New("run claudex login") }, "local-token", "http://127.0.0.1:1", "http://127.0.0.1:1", false))
 	defer local.Close()
 	request, _ := http.NewRequest("POST", local.URL+"/v1/messages", strings.NewReader(`{"model":"gpt-6-luna","messages":[]}`))
 	request.Header.Set(tokenHeader, "local-token")
@@ -104,7 +104,7 @@ func TestMissingLoginSaysWhatToDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _ := io.ReadAll(response.Body)
-	expect(t, string(data), "run claude-gpt login")
+	expect(t, string(data), "run claudex login")
 	if response.StatusCode != 401 || response.Header.Get("X-Should-Retry") != "false" {
 		t.Error(response.Status)
 	}

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Sets up claude-gpt on a Mac. Safe to run again to update.
+# Sets up claudex on a Mac. Safe to run again to update.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 target="$HOME/.local/bin"
-folder="$HOME/.config/claude-gpt"
+folder="$HOME/.config/claudex"
 key_file="$folder/key"
 original_path="$PATH"
 export PATH="$target:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -22,9 +22,15 @@ if ! command -v go > /dev/null; then
   brew install go
 fi
 
+# This used to be called claude-gpt. Keep its settings and drop the old command.
+if [[ -d "$HOME/.config/claude-gpt" && ! -e "$folder" ]]; then
+  mv "$HOME/.config/claude-gpt" "$folder"
+fi
+
 mkdir -p "$target"
-go build -trimpath -ldflags='-s -w' -o "$target/claude-gpt" .
-echo "Installed $target/claude-gpt"
+go build -trimpath -ldflags='-s -w' -o "$target/claudex" .
+echo "Installed $target/claudex"
+rm -f "$target/claude-gpt"
 
 codex() {
   local value
@@ -54,17 +60,17 @@ use_key() {
 }
 
 if [[ -s "$folder/billing" ]]; then
-  "$target/claude-gpt" use
+  "$target/claudex" use
 elif [[ -t 0 ]]; then
   suggested=2
   [[ "$(codex auth_mode)" == chatgpt ]] && suggested=1
-  echo "How do you want to pay for GPT models? You can switch later with: claude-gpt use plan|key"
+  echo "How do you want to pay for GPT models? You can switch later with: claudex use plan|key"
   echo "  1) ChatGPT plan, signs in with your browser"
   echo "  2) OpenAI API key, taken from Codex if it has one"
   read -rp "Choose 1 or 2 [$suggested]: " choice
   case "${choice:-$suggested}" in
-    1) "$target/claude-gpt" login ;;
-    2) use_key && "$target/claude-gpt" use key ;;
+    1) "$target/claudex" login ;;
+    2) use_key && "$target/claudex" use key ;;
     *) echo "Please run this again and choose 1 or 2." >&2; exit 1 ;;
   esac
 else
@@ -77,4 +83,4 @@ if ! PATH="$original_path" zsh -ic 'print -r -- $PATH' 2> /dev/null | tr ':' '\n
   echo "Added ~/.local/bin to your PATH in ${ZDOTDIR:-$HOME}/.zshrc. Open a new terminal window."
 fi
 
-echo "Done. Run: claude-gpt"
+echo "Done. Run: claudex"

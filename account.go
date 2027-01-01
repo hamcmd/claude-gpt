@@ -33,7 +33,7 @@ type account struct {
 
 func newAccount(home string) *account {
 	return &account{
-		folder:  filepath.Join(home, ".config", "claude-gpt"),
+		folder:  filepath.Join(home, ".config", "claudex"),
 		codex:   filepath.Join(home, ".codex", "auth.json"),
 		sign:    "https://auth.openai.com",
 		openAI:  "https://api.openai.com/v1",
@@ -71,14 +71,14 @@ func (a *account) key() (string, error) {
 	if key := strings.TrimSpace(string(data)); key != "" {
 		return key, nil
 	}
-	return "", errors.New("no OpenAI API key found. Run claude-gpt login to use your ChatGPT plan, or install.sh to add a key")
+	return "", errors.New("no OpenAI API key found. Run claudex login to use your ChatGPT plan, or install.sh to add a key")
 }
 
 func (a *account) use(billing string) error {
 	switch billing {
 	case billPlan:
 		if saved, err := a.load(); err != nil || saved.RefreshToken == "" {
-			return errors.New("you are not signed in to ChatGPT. Run claude-gpt login")
+			return errors.New("you are not signed in to ChatGPT. Run claudex login")
 		}
 	case billKey:
 		if _, err := a.key(); err != nil {

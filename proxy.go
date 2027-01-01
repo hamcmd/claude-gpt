@@ -29,7 +29,7 @@ var idleLimit = 5 * time.Minute
 
 // tokenHeader proves a request comes from our own Claude Code. It stays separate from
 // Authorization, which carries the user's Claude login.
-const tokenHeader = "X-Claude-Gpt-Token"
+const tokenHeader = "X-Claudex-Token"
 
 type proxy struct {
 	credential func() (credential, error)
@@ -43,10 +43,10 @@ type proxy struct {
 	unreviewed atomic.Bool // Claude Code last asked Claude without Anthropic's safety check
 }
 
-// newProxy logs request shapes, never content, to the file named in CLAUDE_GPT_LOG.
+// newProxy logs request shapes, never content, to the file named in CLAUDEX_LOG.
 func newProxy(credential func() (credential, error), token, openAI, anthropic string, switching bool) *proxy {
 	output := io.Discard
-	if path := os.Getenv("CLAUDE_GPT_LOG"); path != "" {
+	if path := os.Getenv("CLAUDEX_LOG"); path != "" {
 		if file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil && file.Chmod(0o600) == nil {
 			output = file
 		}

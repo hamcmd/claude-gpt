@@ -33,8 +33,8 @@ const (
 )
 
 const (
-	checkPath     = "/claude-gpt/check"
-	tokenVariable = "CLAUDE_GPT_TOKEN"
+	checkPath     = "/claudex/check"
+	tokenVariable = "CLAUDEX_TOKEN"
 	checkTries    = 2
 )
 

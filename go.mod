@@ -1,3 +1,3 @@
-module github.com/hamcmd/claude-gpt
+module github.com/hamcmd/claudex
 
 go 1.27.5
